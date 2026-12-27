@@ -155,8 +155,10 @@ fn calls_by_all_types() {
     let program = |pointers: &str| format!("{C} {declared} {pointers} int x; void _start(void) {{ {calls} leave(0); }}"); b.cc("main", &program("")).cc("through", &program(&pointers));
     for m in ["main.o", "through.o"] { b.program("one", &[m, "l.o"]); let (out, _) = b.go(&["one"]); assert_eq!(out, right); b.lib("libl.so", &["l.o"]); b.program("two", &[m, "libl.so"]); assert_eq!(b.go(&["two", "libl.so"]).0, right); }
     // By another type: what is missing is 0, what is too much is dropped; the result, if the caller wants one, is there.
-    b.cc("other", &format!("{C} int two(int); long none(int, float); void minus(int); long yes(long); int nothing(int *, int); void _start(void) {{ int x = 1; number(two(4)); number(none(1, 2)); minus(1); number(yes(-3)); leave(0); }}"));
-    b.program("one", &["other.o", "l.o"]); assert_eq!(b.go(&["one"]).0, "40 9 1 "); b.program("two", &["other.o", "libl.so"]); assert_eq!(b.go(&["two", "libl.so"]).0, "40 9 1 ");
+    b.cc("other", &format!("{C} int two(int); long none(int, float); void minus(int); long yes(long); int nothing(int *, int); void _start(void) {{ int x = 1; number(two(4)); number(none(1, 2)); minus(1); number(yes(-3)); number(nothing(&x, 2)); leave(0); }}"));
+    b.program("one", &["other.o", "l.o"]); assert_eq!(b.go(&["one"]).0, "40 9 1 0 "); b.program("two", &["other.o", "libl.so"]); assert_eq!(b.go(&["two", "libl.so"]).0, "40 9 1 0 ");
+    // Not with vectors: these are no numbers that could be made into others.
+    b.cc("vector", "typedef int V __attribute__((vector_size(16))); V two(V); void _start(void) { two((V){1}); }"); b.ld(&["-o", "no", "vector.o", "l.o"]).bad(&["two is called by the type", "is of type"]);
 }
 
 /// Vectors keep a type of their own.
@@ -164,6 +166,7 @@ fn calls_by_all_types() {
 fn vectors() {
     let b = bench(); let v = "typedef int V __attribute__((vector_size(16))); "; b.cc("l", &format!("{v} V add(V a, V b, int c) {{ return a + b * c; }}")).cc("main", &format!("{C} {v} V add(V, V, int); V (*volatile p)(V, V, int) = add; void _start(void) {{ V r = add((V){{1, 2, 3, 4}}, (V){{10, 20, 30, 40}}, 2) + p((V){{0}}, (V){{1, 1, 1, 1}}, 5); number(r[0]); number(r[3]); leave(0); }}"));
     b.lib("libl.so", &["l.o"]); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "26 89 "); b.program("main", &["main.o", "l.o"]); assert_eq!(b.go(&["main"]).0, "26 89 ");
+    b.cc_with("tail", &["-fPIC", "-mtail-call"], &format!("{C} {v} typedef V F(V, long); static __attribute__((noinline)) V last(V a, long n) {{ return a + (int)n; }} static F *volatile p = last; __attribute__((noinline)) V first(V a, long n) {{ __attribute__((musttail)) return p(a, n + 1); }} void _start(void) {{ number(first((V){{1, 2, 3, 4}}, 5)[2]); leave(0); }}")); b.program("tail", &["tail.o"]); assert_eq!(b.go(&["tail"]).0, "9 ");
 }
 
 /// A tail call that a program relies on takes no room: a million of them, straight, through a pointer and into a library.  One that can't be one is an error.
@@ -171,6 +174,9 @@ fn vectors() {
 fn tail_calls() {
     let b = bench(); let long = "long even(long n), odd(long n); extern long (*volatile step)(long);"; b.cc_with("l", &["-fPIC", "-mtail-call"], &format!("{long} long odd(long n) {{ if (!n) return 0; __attribute__((musttail)) return even(n - 1); }}")).cc_with("main", &["-fPIC", "-mtail-call"], &format!("{C} {long} long (*volatile step)(long) = odd; long even(long n) {{ if (!n) return 1; if (n & 2) __attribute__((musttail)) return step(n - 1); __attribute__((musttail)) return odd(n - 1); }} void _start(void) {{ number(even(1000000)); number(even(1000001)); leave(0); }}"));
     b.program("one", &["main.o", "l.o"]); b.lib("libl.so", &["l.o"]); b.program("two", &["main.o", "libl.so"]); let script = |files: &[&str]| b.go(files).0; assert_eq!(script(&["one"]), "1 0 "); assert_eq!(script(&["two", "libl.so"]), "1 0 ");
+    // Within a file it can be by another type, if both give the same.
+    b.cc("more", "long more(long a, long b) { return a * 10 + b; } __attribute__((visibility(\"hidden\"))) int less(long a) { return a; }").cc_with("by", &["-fPIC", "-mtail-call"], &format!("{C} long more(long); __attribute__((noinline)) long by(long a) {{ __attribute__((musttail)) return more(a + 1); }} void _start(void) {{ number(by(3)); leave(0); }}")); b.program("by", &["by.o", "more.o"]); assert_eq!(b.go(&["by"]).0, "40 ");
+    b.cc_with("no", &["-fPIC", "-mtail-call"], "__attribute__((visibility(\"hidden\"))) long less(long); long by(long a) { __attribute__((musttail)) return less(a); }"); b.ld(&["-shared", "-o", "no.so", "no.o", "more.o"]).bad(&["less", "can't be a tail call"]);
     b.cc_with("int", &["-fPIC", "-mtail-call"], "int next(int); extern int (*volatile p)(int); int f(int n) { __attribute__((musttail)) return p(n - 1); }"); b.ld(&["-shared", "-o", "no.so", "int.o"]).bad(&["in f", "tail call", "64 bits"]);
 }
 
@@ -180,6 +186,15 @@ fn arguments_in_memory() {
     let b = bench(); b.cc("l", "struct S { long a[3]; int b; }; long sum(int n, ...) { __builtin_va_list l; __builtin_va_start(l, n); long r = 0; while (n--) r = r * 10 + __builtin_va_arg(l, int); __builtin_va_end(l); return r; } struct S twice(struct S s) { s.a[1] *= 2; s.b *= 2; return s; }")
         .cc("main", &format!("{C} struct S {{ long a[3]; int b; }}; long sum(int, ...); struct S twice(struct S); void _start(void) {{ number(sum(5, 1, 2, 3, 4, 5)); number(sum(0)); struct S s = twice((struct S){{{{1, 2, 3}}, 4}}); number(s.a[0] * 1000 + s.a[1] * 100 + s.a[2] * 10 + s.b); leave(0); }}"));
     b.lib("libl.so", &["l.o"]); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "12345 0 1438 ");
+}
+
+/// Globals and tables: those that every file has, the thread pointer, and none of a file's own, which a copy of the program would not have.
+#[test]
+fn globals_and_tables() {
+    let head = |name: &str, more: &str, body: &str| format!("{more}\n.section .text.{name},\"\",@\n.globl {name}\n.type {name},@function\n{name}:\n.functype {name} () -> (i64)\n{body}\nend_function\n"); let b = bench();
+    b.cc("t.s", &head("pointer", ".globaltype __thread_pointer, i64\n.globaltype __tls_base, i64", "global.get __thread_pointer\nglobal.get __tls_base\ni64.add")); let m = written(&b, &["-shared", "-o", "t.so", "t.o"]); let globals: Vec<&str> = m.imports.iter().filter(|i| matches!(i.2, wasmparser::TypeRef::Global(_))).map(|i| i.1.as_str()).collect(); assert_eq!(globals, ["__stack_pointer", "__memory_base", "__table_base", "__thread_pointer"]); has(&m, "pointer", &["GlobalGet { global_index: 3 }", "I64Const { value: 0 }", "I64Add"]);
+    b.cc("g.s", &format!("{}.section .data.x,\"\",@\nmine:\n", head("f", ".globaltype mine, i64\n.globl mine", "global.get mine"))); b.ld(&["-shared", "-o", "g.so", "g.o"]).bad(&["mine", "a global of its own"]);
+    b.cc("i.s", &head("f", ".tabletype other, funcref\n.functype g () -> (i64)", "i32.const 0\ncall_indirect other, () -> (i64)")); b.ld(&["-shared", "-o", "i.so", "i.o"]).bad(&["in f"]);
 }
 
 /// Without -O2 of wasm-opt it does the same; and -s takes the functions' names away.

@@ -13,6 +13,13 @@ fn values_of_every_type() {
         void _start(void) { char c = 9; number(f(1, 1L << 40, 2.5f, 1e10, (V){10, 20, 30, 40}, &c)); leave(0); }"), "4458046511306 ".replace("4458046511306", &((1 + 2 + 3 * (1i64 << 40) + 10 + 50_000_000_000 + 120 + 40) + 9 + 1 + (1 << 40) + 2 + 10_000_000_000 + 10).to_string()));
 }
 
+/// What a function gives, and has to give while it leaves, though nobody looks at it: every type.
+#[test]
+fn results_of_every_type() {
+    assert_eq!(runs("typedef long V __attribute__((vector_size(16))); __attribute__((noinline)) V v(long a) { long b = ask(a); return (V){a, b * 2}; } __attribute__((noinline)) float f(float a) { return a * ask(3); } __attribute__((noinline)) double d(double a) { return a / ask(4); } __attribute__((noinline)) int i(int a) { return a - ask(5); }
+        void _start(void) { V x = v(ask(7)) + v(1); number(x[0]); number(x[1]); number((long)(f(1.5f) * 100)); number((long)(d(1) * 100)); number(i(2)); leave(0); }"), "8 16 450 25 -3 ");
+}
+
 /// Loops in loops, with a way out of two at once, and back.
 #[test]
 fn loops() {
@@ -49,19 +56,52 @@ fn fork() {
         void _start(void) { int x = 0; long r = split(3, &x); number(r); number(all); leave(r > 200); }"), "1823 6 [child: 1]123 5 ");
 }
 
-/// Exceptions: what throws, catches and cleans up, with calls before, within and after; a handler that holds an exception over a call, and throws it on.  In assembly: a C++ library comes later.
-#[test]
-fn exceptions() {
-    let b = bench(); b.cc("t.s", r#"
+/// What throws, catches, cleans up, and holds an exception while it calls.
+const EXCEPTIONS: &str = r#"
 	.functype	ask (i64) -> (i64)
 	.functype	catches (i64) -> (i64)
 	.functype	throws (i64) -> (i64)
 	.functype	cleans (i64) -> (i64)
 	.functype	jumps (i64) -> (i64)
+	.functype	keeps (i64) -> (i64)
 	.tagtype	__cpp_exception i64
 	.tagtype	__c_longjmp i64
 	.section	.text.throws,"",@
-	.globl	throws, catches, cleans, jumps
+	.globl	throws, catches, cleans, jumps, keeps
+	.type	keeps,@function
+keeps:
+	.functype	keeps (i64) -> (i64)
+	.local	exnref, i64
+	block
+	block
+	block () -> (i64, exnref)
+	try_table (catch_ref __cpp_exception 0)
+	local.get 0
+	call throws
+	drop
+	end_try_table
+	br 2
+	end_block
+	local.set 1
+	local.set 2
+	try_table (catch_all 0)
+	i64.const 6
+	call ask
+	drop
+	local.get 1
+	throw_ref
+	end_try_table
+	unreachable
+	end_block
+	local.get 2
+	call ask
+	i64.const 2
+	i64.mul
+	return
+	end_block
+	i64.const 1
+	call ask
+	end_function
 	.type	throws,@function
 	.type	catches,@function
 	.type	cleans,@function
@@ -141,10 +181,22 @@ jumps:
 	i64.const 3
 	i64.add
 	end_function
-"#);
+"#;
+
+/// Exceptions: what throws, catches and cleans up, with calls before, within and after; a handler that holds an exception over a call, and throws it on.  In assembly: C++'s library is made with this linker.
+#[test]
+fn exceptions() {
+    let b = bench(); b.cc("t.s", EXCEPTIONS);
     b.cc("main", &format!("{C} long ask(long x) {{ say(\".\"); return x; }} long catches(long), jumps(long); void _start(void) {{ number(catches(1)); number(catches(200)); number(jumps(4)); number(catches(3)); leave(0); }}")); b.program("main", &["main.o", "t.o"]); assert_eq!(b.go(&["main"]).0, ".1002 ...200200 ..7 .3004 ");
     // One of another file's, that nobody here has a name for; and a file that makes neither has both tags all the same.
     b.lib("libt.so", &["t.o"]); let f = b.program("main", &["main.o", "libt.so"]); assert_eq!(b.go(&["main", "libt.so"]).0, ".1002 ...200200 ..7 .3004 "); for tag in ["__cpp_exception", "__c_longjmp"] { assert!(f.module.imports.iter().any(|i| i.1 == tag)); }
+}
+
+/// Exceptions that hold, are caught by all, and are looked into; and the old way to write them, which no engine has to know any more.
+#[test]
+fn more_exceptions() {
+    let b = bench(); b.cc("t.s", EXCEPTIONS); b.cc("main", &format!("{C} long ask(long x) {{ say(\".\"); return x; }} long keeps(long); void _start(void) {{ number(keeps(2)); number(keeps(150)); leave(0); }}")); b.program("main", &["main.o", "t.o"]); assert_eq!(b.go(&["main"]).0, "..1 ...300 ");
+    b.cc("old.s", ".tagtype __cpp_exception i64\n.functype f () -> ()\n.functype g () -> ()\n.section .text.f,\"\",@\n.globl f\n.type f,@function\nf:\n.functype f () -> ()\ntry\ncall g\ncatch __cpp_exception\ndrop\nend_try\nend_function\n"); b.ld(&["-shared", "-o", "old.so", "old.o"]).bad(&["f", "old encoding of exceptions"]);
 }
 
 /// Shapes that a compiler seldom makes: blocks with parameters and several results, ifs with parameters, a table of branches into them, operands below them.

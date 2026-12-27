@@ -3,17 +3,38 @@ use crate::bench::*;
 use crate::look::*;
 
 /// Every option that the linker passes over or hands on: none of them changes what the program does.
-#[test]
-fn what_is_taken() {
-    let b = bench(); b.cc("m", &format!("{C} void _start(void) {{ say(\"good\"); leave(0); }}")).write("keep", "main\n"); let with = |args: &[&str]| { let d = b.ld(&[&["-o", "m", "m.o"], args].concat()); assert_eq!(d.status, Some(0), "{args:?}: {}", d.err); let _ = b.look("m"); };
-    for n in ["pie", "no-pie", "nopie", "pic-executable", "eh-frame-hdr", "no-eh-frame-hdr", "print-gc-sections", "no-print-gc-sections", "build-id", "relax", "no-relax", "sort-common", "strip-debug", "discard-all", "discard-locals", "discard-none", "no-omit-frame-pointer", "no-ld-generated-unwind-info", "compress-debug-sections", "start-group", "end-group", "warn-backrefs", "no-warn-backrefs",
-        "copy-dt-needed-entries", "no-copy-dt-needed-entries", "add-needed", "no-add-needed", "no-keep-memory", "reduce-memory-overheads", "no-reduce-memory-overheads", "demangle", "no-demangle", "color-diagnostics", "no-color-diagnostics", "warn-common", "no-warn-common", "warn-once", "warn-execstack", "no-warn-execstack", "warn-rwx-segments", "no-warn-rwx-segments", "warn-symbol-ordering", "no-warn-symbol-ordering", "warn-section-align", "warn-textrel", "warn-shared-textrel", "warn-alternate-em",
-        "warn-unresolved-symbols", "fatal-warnings", "no-fatal-warnings", "stats", "threads", "no-threads", "qmagic", "Bsymbolic", "Bsymbolic-functions", "Bsymbolic-non-weak", "Bsymbolic-non-weak-functions", "Bno-symbolic", "export-dynamic", "no-export-dynamic", "as-needed", "no-as-needed", "no-undefined", "allow-shlib-undefined", "no-allow-shlib-undefined", "undefined-version", "no-undefined-version", "enable-new-dtags", "disable-new-dtags", "no-dynamic-linker", "start-lib", "allow-multiple-definition", "gc-sections", "no-gc-sections",
-        "hash-style=gnu", "sort-section=name", "rpath-link=/x", "plugin=/x", "plugin-opt=x", "icf=all", "thread-count=2", "cref=x", "color-diagnostics=auto", "build-id=sha1", "threads=2", "compress-debug-sections=zlib", "retain-symbols-file=keep", "lto-O2", "thinlto-jobs=1", "mllvm=-stats=false"] { if n == "mllvm=-stats=false" { continue } with(&[&format!("--{n}")]); if !n.contains("lto") { with(&[&format!("-{n}")]); } }
-    for n in ["-S", "-x", "-X", "-(", "-)", "-Qy", "-E", "-O2", "-O", "-Bdynamic", "-Bstatic", "-dn", "-dy", "-call_shared", "-non_shared", "-static"] { with(&[n]); }
-    for (n, v) in [("-hash-style", "both"), ("-a", "shared"), ("-plugin", "x"), ("--build-id", "m.o")] { if n == "--build-id" { with(&[n]) } else { with(&[n, v]) } }
-    for z in ["defs", "undefs", "nodelete", "nodlopen", "initfirst", "interpose", "origin", "global", "now", "nodefaultlib", "lazy", "relro", "norelro", "execstack", "noexecstack", "text", "notext", "textoff", "separate-code", "noseparate-code", "separate-loadable-segments", "combreloc", "nocombreloc", "copyreloc", "nocopyreloc", "pack-relative-relocs", "nopack-relative-relocs", "keep-text-section-prefix", "nokeep-text-section-prefix", "max-page-size=65536", "common-page-size=4096", "start-stop-visibility=hidden", "stack-size=65536", "muldefs", "dynamic-undefined-weak", "nodynamic-undefined-weak"] { with(&["-z", z]); with(&[&format!("-z{z}")]); }
+fn taken(all: &[&[&str]]) {
+    let b = bench(); b.cc("m", &format!("{C} void _start(void) {{ say(\"good\"); leave(0); }}")).write("keep", "main\n"); for args in all { let d = b.ld(&[&["-o", "m", "m.o"], *args].concat()); assert_eq!(d.status, Some(0), "{args:?}: {}", d.err); let _ = b.look("m"); }
 }
+fn long_ones(names: &[&str]) { let all: Vec<String> = names.iter().flat_map(|n| [format!("--{n}"), format!("-{n}")]).filter(|o| o.starts_with("--") || !o.contains("lto")).collect(); let all: Vec<[&str; 1]> = all.iter().map(|o| [o.as_str()]).collect(); taken(&all.iter().map(|o| &o[..]).collect::<Vec<_>>()); }
+#[test]
+fn long_ones_that_are_taken() {
+    long_ones(&["pie", "no-pie", "nopie", "pic-executable", "eh-frame-hdr", "no-eh-frame-hdr", "print-gc-sections", "no-print-gc-sections", "build-id", "relax", "no-relax", "sort-common",
+        "strip-debug", "discard-all", "discard-locals", "discard-none", "no-omit-frame-pointer", "no-ld-generated-unwind-info", "compress-debug-sections", "start-group", "end-group",
+        "warn-backrefs", "no-warn-backrefs", "copy-dt-needed-entries", "no-copy-dt-needed-entries", "add-needed", "no-add-needed", "no-keep-memory", "reduce-memory-overheads",
+        "no-reduce-memory-overheads", "demangle", "no-demangle", "color-diagnostics", "no-color-diagnostics", "warn-common", "no-warn-common", "warn-once", "warn-execstack",
+        "no-warn-execstack", "warn-rwx-segments", "no-warn-rwx-segments", "warn-symbol-ordering", "no-warn-symbol-ordering", "warn-section-align", "warn-textrel"]);
+}
+#[test]
+fn more_long_ones_that_are_taken() {
+    long_ones(&["warn-shared-textrel", "warn-alternate-em", "warn-unresolved-symbols", "fatal-warnings", "no-fatal-warnings", "stats", "threads", "no-threads", "qmagic", "Bsymbolic",
+        "Bsymbolic-functions", "Bsymbolic-non-weak", "Bsymbolic-non-weak-functions", "Bno-symbolic", "export-dynamic", "no-export-dynamic", "as-needed", "no-as-needed", "no-undefined",
+        "allow-shlib-undefined", "no-allow-shlib-undefined", "undefined-version", "no-undefined-version", "enable-new-dtags", "disable-new-dtags", "no-dynamic-linker", "start-lib",
+        "allow-multiple-definition", "gc-sections", "no-gc-sections", "m=wasm64", "hash-style=gnu", "sort-section=name", "rpath-link=/x", "plugin=/x", "plugin-opt=x", "icf=all",
+        "thread-count=2", "cref=x", "color-diagnostics=auto", "build-id=sha1", "threads=2", "compress-debug-sections=zlib", "retain-symbols-file=keep", "lto-O2", "thinlto-jobs=1"]);
+}
+#[test]
+fn short_ones_that_are_taken() {
+    let one: Vec<[&str; 1]> = ["-mwasm64", "-om", "-hx", "-S", "-x", "-X", "-(", "-)", "-Qy", "-E", "-O2", "-O", "-Bdynamic", "-Bstatic", "-dn", "-dy", "-call_shared", "-non_shared", "-static"].map(|o| [o]).to_vec(); let mut all: Vec<&[&str]> = one.iter().map(|o| &o[..]).collect(); all.extend([&["-hash-style", "both"][..], &["-a", "shared"], &["-plugin", "x"], &["--build-id"]]); taken(&all);
+}
+#[test]
+fn what_z_takes() {
+    let joined: Vec<String> = Z.iter().map(|z| format!("-z{z}")).collect(); let two: Vec<[&str; 2]> = Z.iter().map(|z| ["-z", z]).collect(); let one: Vec<[&str; 1]> = joined.iter().map(|z| [z.as_str()]).collect(); taken(&two.iter().map(|o| &o[..]).chain(one.iter().map(|o| &o[..])).collect::<Vec<_>>());
+}
+const Z: &[&str] = &["defs", "undefs", "nodelete", "nodlopen", "initfirst", "interpose", "origin", "global", "now", "nodefaultlib", "lazy", "relro", "norelro", "execstack", "noexecstack", "text",
+        "notext", "textoff", "separate-code", "noseparate-code", "separate-loadable-segments", "combreloc", "nocombreloc", "copyreloc", "nocopyreloc", "pack-relative-relocs",
+        "nopack-relative-relocs", "keep-text-section-prefix", "nokeep-text-section-prefix", "max-page-size=65536", "common-page-size=4096", "start-stop-visibility=hidden",
+        "stack-size=65536", "muldefs", "dynamic-undefined-weak", "nodynamic-undefined-weak"];
 
 /// What tells something: who the linker is, what it reads, where it puts it.
 #[test]
@@ -39,9 +60,9 @@ fn where_libraries_are_looked_for() {
     b.link("root/lib/libf.so.1", &["-shared", "-soname", "libf.so.1", "f.o"]); b.link("other/libg.so", &["-shared", "-soname", "libg.so", "g.o"]); b.write("root/usr/lib/libf.so", "/* GNU ld script */ OUTPUT_FORMAT(elf64) GROUP ( /lib/libf.so.1 AS_NEEDED ( -lg ) ) /* the end");
     let root = b.path("root"); let root = root.to_str().unwrap(); let equals = format!("--sysroot={root}"); let needs = |args: &[&str]| b.program("m", &[&["m.o"], args].concat()).elf.named(NEEDED);
     for args in [&[&equals, "-L=/usr/lib", "-Lother", "-lf"][..], &["-lf", "-L$SYSROOT/usr/lib", "-L", "other", &equals], &[&equals, "--library-path==/usr/lib", "--library-path=other", "-lf"], &[&equals, "-L", "=/usr/lib", "-Lother", "--library", "f"]] { assert_eq!(needs(args), ["libf.so.1"], "{args:?}"); }
-    b.write("beside.so", "INPUT(root/lib/libf.so.1, f.o)"); assert_eq!(needs(&["./beside.so"]), ["libf.so.1"]); b.write("other/named.so", "GROUP(libf.so.1)"); assert_eq!(needs(&["other/named.so", "-Lroot/lib"]), ["libf.so.1"]); b.write("none.so", "GROUP(libnone.so)"); b.ld(&["-o", "x", "m.o", "none.so"]).bad(&["libnone.so"]);
+    b.write("beside.so", "INPUT(root/lib/libf.so.1, f.o)"); assert_eq!(needs(&["./beside.so"]), ["libf.so.1"]); b.write("other/named.so", "GROUP(libf.so.1)"); assert_eq!(needs(&["other/named.so", "-Lroot/lib"]), ["libf.so.1"]); b.write("none.so", "GROUP(libnone.so)"); b.ld(&["-o", "x", "m.o", "none.so"]).bad(&["libnone.so"]); b.write("other/beside.so", "GROUP(named.so)"); assert_eq!(needs(&["other/beside.so", "-Lroot/lib"]), ["libf.so.1"]);
     // Another machine's: a shared library, and an archive.
-    std::fs::create_dir(b.path("pc")).unwrap(); b.write("pc.c", "int f(void) { return 2; }"); b.run("gcc", &["-c", "-o", "pc/f.o", "pc.c"]).good(); b.run("ar", &["rcs", "pc/libf.a", "pc/f.o"]).good(); b.write("pc/libf.so", b"\x7fELF\x02\x01\x01\0\0\0\0\0"); assert_eq!(needs(&["-Lpc", "-Lroot/lib", "-l:libf.so.1"]), ["libf.so.1"]); b.ar("other/libf.a", &["f.o"]); assert!(needs(&["-Lpc", "-Lother", "-lf"]).is_empty()); b.write("pc/libf.a", "!<arch>\n"); b.write("pc/libf.so", "x"); b.ld(&["-o", "x", "m.o", "-Lpc", "-lf"]).bad(&["pc/libf.so"]);
+    std::fs::create_dir(b.path("pc")).unwrap(); b.write("pc.c", "int f(void) { return 2; }"); b.run("gcc", &["-c", "-o", "pc/f.o", "pc.c"]).good(); b.run("ar", &["rcs", "pc/libf.a", "pc/f.o"]).good(); b.write("pc/libf.so", b"\x7fELF\x02\x01\x01\0\0\0\0\0"); assert_eq!(needs(&["-Lpc", "-Lroot/lib", "-l:libf.so.1"]), ["libf.so.1"]); b.ar("other/libf.a", &["f.o"]); assert!(needs(&["-Lpc", "-Lother", "-lf"]).is_empty()); b.write("pc/libf.a", "!<arch>\n"); b.write("pc/libf.so", "x"); b.ld(&["-o", "x", "m.o", "-Lpc", "-lf"]).bad(&["pc/libf.so"]); std::fs::remove_file(b.path("pc/libf.so")).unwrap(); b.ld(&["-o", "x", "m.o", "-Lpc", "-lf"]).bad(&["undefined symbol: f"]); b.write("pc/libf.a", "!<arch>\n/ "); b.ld(&["-o", "x", "m.o", "-Lpc", "-lf"]).bad(&["pc/libf.a"]);
 }
 
 /// Short names of options that have long ones.

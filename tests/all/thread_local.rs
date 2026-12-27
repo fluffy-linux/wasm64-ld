@@ -19,6 +19,8 @@ fn a_librarys_own() {
     let b = bench(); b.cc("l", "static _Thread_local int own = 1; __attribute__((visibility(\"hidden\"))) _Thread_local int hidden = 20; _Thread_local int shown = 300; int l(void) { return own++ + hidden++ + shown++; }").cc("main", &format!("{C} {ASK} int l(void); extern _Thread_local int shown; _Thread_local int before = 5; void _start(void) {{ number(l()); shown += 1000; number(l()); number(before); leave(0); }}"));
     let l = b.lib("libl.so", &["l.o"]); let kinds: Vec<(u32, String)> = l.elf.relocs().iter().map(|r| (r.kind, r.symbol.clone())).collect(); assert!(kinds.contains(&(DTPMOD64, "shown".into())) && kinds.contains(&(DTPREL64, "shown".into())) && kinds.contains(&(DTPMOD64, "".into())), "{kinds:?}"); assert_eq!(l.elf.wants(), ["__tls_get_addr"]); assert_eq!(l.elf.symbol("shown").kind, 6);
     let f = b.program("main", &["main.o", "libl.so"]); assert_eq!(f.elf.wants(), ["l", "shown"]); assert_eq!(b.go(&["main", "libl.so"]).0, "321 1324 5 "); assert_eq!(f.elf.gives(), ["__tls_get_addr"]);
+    // Where the linker can see who gives __tls_get_addr, it is called by its own type.
+    b.cc("ask", &format!("{C} {ASK}")); b.lib("libask.so", &["ask.o"]); let l = b.lib("libl.so", &["l.o", "libask.so"]); let r: Vec<Reloc> = l.elf.relocs().into_iter().filter(|r| r.symbol == "__tls_get_addr").collect(); assert_eq!((r.len(), r[0].kind, r[0].addend), (1, JUMP_SLOT, 1)); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "321 1324 5 ");
 }
 
 /// Data that have to be there when the program starts: at a distance from the thread pointer that ld.so writes into a word (ELF's "initial exec").

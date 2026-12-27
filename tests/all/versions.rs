@@ -25,6 +25,12 @@ fn two_versions_of_a_name() {
     // A program that asks for the old one gets it.
     b.cc("asks.ll", "declare i32 @\"f@V1\"()\ndefine i32 @two() { %r = call i32 @\"f@V1\"() ret i32 %r }\n"); assert_eq!(b.lib("liba.so", &["asks.o", "libl.so"]).elf.wants(), ["f@V1"]);
 }
+/// A function that keeps its own name beside the one with the version, a constructor among them; and two versions with different types: who calls either gets what it asks for.
+#[test]
+fn a_version_and_the_name_itself() {
+    let b = bench(); b.cc("l", &format!("{C} __attribute__((noinline)) int f(int a) {{ return a + 1; }} __asm__(\".symver f, f@@V2\"); int call(void) {{ return f(1); }} __attribute__((constructor)) void begin(void) {{ say(\"+\"); }} __asm__(\".symver begin, begin@@V2\"); int g_1(int a) {{ return a; }} long g_2(long a, long b) {{ return a * b; }} __asm__(\".symver g_1, g@V1\"); __asm__(\".symver g_2, g@@V2\");")).write("map", "V1 { global: g; local: *; }; V2 { global: f; call; begin; g; } V1;");
+    let f = b.lib("libl.so", &["l.o", "--version-script=map"]); assert_eq!(f.elf.gives(), ["begin@@V2", "call@@V2", "f@@V2", "g@@V2", "g@V1"]); b.cc("main", &format!("{C} int f(int), call(void); long g(long, long); void _start(void) {{ number(f(5)); number(call()); number(g(6, 7)); leave(0); }}")); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "+6 2 42 ");
+}
 #[test]
 fn a_function_and_data_of_a_version() {
     let b = bench(); b.cc("l", "int d_1 = 1, d_2 = 2; __asm__(\".symver d_1, d@V1\"); __asm__(\".symver d_2, d@@V2\"); int *at(void) { return &d_2; }").write("map", "V1 { global: d; at; local: *; }; V2 { global: d; } V1;");

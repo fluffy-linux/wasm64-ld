@@ -35,6 +35,15 @@ fn constructors_and_destructors() {
     let e = &f.elf; for (name, at, size) in [(".init_array", 25, 27), (".fini_array", 26, 28)] { let s = e.section(name).unwrap(); assert_eq!((e.tag(at), e.tag(size), s.size), (Some(s.addr), Some(s.size), 48)); }
 }
 
+/// A library that can be started, too, as libc.so.6 can: it names its dynamic linker itself.  And functions that run before all constructors.
+#[test]
+fn more_sections() {
+    let b = bench(); b.cc("l", "const char name[] __attribute__((section(\".interp\"), used)) = \"/a/loader\"; void begin(void) {}"); let f = b.lib("libl.so", &["l.o", "-e", "begin"]); let i = f.elf.segment(3).unwrap(); assert_eq!((f.elf.string(i.at).as_str(), f.elf.entry), ("/a/loader", f.elf.symbol("begin").value));
+    b.cc("m", &format!("{C} static void early(void) {{ say(\"early \"); }} __attribute__((section(\".preinit_array\"), used)) static void (*list[])(void) = {{ early }}; extern void (*__preinit_array_start[])(void), (*__preinit_array_end[])(void); void _start(void) {{ for (void (**p)(void) = __preinit_array_start; p < __preinit_array_end; p++) (*p)(); leave(0); }}")); let f = b.program("m", &["m.o"]); assert_eq!((f.elf.tag(32), f.elf.tag(33)), (Some(f.elf.section(".preinit_array").unwrap().addr), Some(8))); assert_eq!(b.go(&["m"]).0, "early ");
+    // An address at an odd place: a relocation of its own, and no number of them that a loader could take at one go.
+    b.cc("odd", &format!("{C} int x = 5; struct __attribute__((packed)) {{ char c; int *p; void (*f)(int); }} odd = {{ 1, &x, 0 }}; static void end(int n) {{ leave(n); }} _Alignas(8) struct __attribute__((packed)) {{ char c; void (*f)(int); }} call = {{ 1, end }}; void _start(void) {{ number(*odd.p); call.f(4); }}")); let f = b.program("odd", &["odd.o"]); assert_eq!(f.elf.relocs().iter().map(|r| r.kind).collect::<Vec<_>>(), [RELATIVE, RELATIVE]); assert_eq!(f.elf.tag(0x6ffffff9), Some(0)); assert_eq!(b.go(&["odd"]), ("5 ".into(), 4));
+}
+
 /// What ELF's linkers define: the ends of a section with a name like C's, and of the arrays.
 #[test]
 fn the_ends_of_sections() {
@@ -53,7 +62,7 @@ fn what_a_file_says_of_itself() {
     let f = b.lib("libm.so", &["m.o", "libl.so", "-rpath", "/one", "--disable-new-dtags"]); assert_eq!((f.elf.named(RPATH), f.elf.tag(RUNPATH)), (vec!["/one".into()], None));
     let f = b.lib("libm.so", &["m.o", "libl.so", "-z", "now", "-z", "nodelete", "-znodlopen", "-z", "initfirst", "-z", "origin", "-z", "interpose", "-z", "global", "-z", "nodefaultlib"]);
     assert_eq!(f.elf.tag(FLAGS_1).unwrap(), 1 | 2 | 8 | 0x20 | 0x40 | 0x80 | 0x400 | 0x800); assert_eq!(f.elf.tag(FLAGS).unwrap() & 9, 9); // DF_ORIGIN, DF_BIND_NOW
-    let f = b.lib("libm.so", &["m.o", "libl.so", "--filter=real.so", "--auxiliary=perhaps.so"]); assert_eq!((f.elf.named(0x7fffffff), f.elf.named(0x7ffffffd)), (vec!["real.so".into()], vec!["perhaps.so".into()]));
+    let f = b.lib("libm.so", &["m.o", "libl.so", "--filter=real.so", "--auxiliary=perhaps.so", "-Fa.so", "-fb.so"]); assert_eq!((f.elf.named(0x7fffffff), f.elf.named(0x7ffffffd)), (vec!["real.so".into(), "a.so".into()], vec!["perhaps.so".into(), "b.so".into()]));
 }
 
 /// The parts of a file, in their order, and what the engine is given: imports that every file has, nothing of its own but functions, and tables for its polls and for fork.

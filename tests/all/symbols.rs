@@ -21,6 +21,7 @@ fn what_a_library_gives() {
 fn undefined_names() {
     let b = bench(); prints(&b, "__attribute__((weak)) int maybe(void); extern __attribute__((weak)) int perhaps; int (*volatile p)(void) = maybe; __attribute__((noinline)) long value(void) { return (maybe ? maybe() : 10) + (&perhaps ? perhaps : 20) + (p ? 1 : 30); }");
     let f = b.program("main", &["main.o"]); assert_eq!(b.go(&["main"]).0, "60 "); assert!(f.elf.wants().is_empty());
+    prints(&b, "extern __attribute__((weak, visibility(\"hidden\"))) int data[4]; extern __attribute__((weak, visibility(\"hidden\"))) int function(void); long value(void) { return (long)(data + 1) * 10 + (function ? 1 : 2); }"); b.program("main", &["main.o"]); assert_eq!(b.go(&["main"]).0, "42 ");
     b.cc("wrong", &format!("{C} int nowhere(void); extern int missing; __attribute__((noinline)) int user(void) {{ return nowhere() + missing; }} void _start(void) {{ say(\"before \"); user(); }}"));
     b.ld(&["-o", "wrong", "wrong.o"]).bad(&["undefined symbol: nowhere", "undefined symbol: missing", "user"]); assert!(!b.is("wrong"), "no half a program");
     // A library may leave it to others, until somebody says no; a program may, if somebody says so.
@@ -52,6 +53,7 @@ fn archives() {
     assert_eq!(b.lib("libs.so", &["--whole-archive", "d/liball.a", "--no-whole-archive", "main.o"]).elf.gives(), ["_start", "four", "one", "three", "two", "value"]);
     assert_eq!(b.lib("libs.so", &["--whole-archive", "lib1.a", "--no-whole-archive", "lib2.a", "d/liball.a"]).elf.gives(), ["one", "two"]);
     assert_eq!(b.lib("libs.so", &["--push-state", "--whole-archive", "lib1.a", "--pop-state", "lib2.a", "d/liball.a"]).elf.gives(), ["one", "two"]);
+    assert_eq!(b.lib("libs.so", &["--whole-archive", "--push-state", "--no-whole-archive", "lib2.a", "--pop-state", "lib1.a"]).elf.gives(), ["one", "two"]); assert_eq!(b.lib("libs.so", &["--whole-archive", "--push-state", "--no-whole-archive", "d/liball.a", "--pop-state", "lib2.a"]).elf.gives(), ["two"]);
     // A name that is asked for by itself.
     assert_eq!(b.lib("libs.so", &["-u", "two", "d/liball.a"]).elf.gives(), ["two"]); assert_eq!(b.lib("libs.so", &["--undefined=two", "-uone", "d/liball.a"]).elf.gives(), ["one", "two"]); assert_eq!(b.lib("libs.so", &["--require-defined=three", "d/liball.a"]).elf.gives(), ["four", "three"]);
     // Names that an archive's members have are not for others, if somebody says so.
@@ -108,7 +110,7 @@ fn needed_libraries() {
     // -l takes the shared library before the archive, in each directory; where only archives are allowed, those.
     b.ar("d/libone.a", &["one.o"]); assert_eq!(needs(&["-lone"]), ["libone.so.1"]); for only in [["-Bstatic", "-lone"], ["-dn", "-lone"], ["-static", "-lone"], ["-non_shared", "-lone"]] { assert!(needs(&only).is_empty(), "{only:?}"); }
     assert_eq!(needs(&["-Bstatic", "-lone", "-Bdynamic", "-ltwo"]), ["libtwo.so"]); assert_eq!(needs(&["-push-state", "-Bstatic", "-pop-state", "-lone"]), ["libone.so.1"]); std::fs::create_dir(b.path("e")).unwrap(); std::fs::copy(b.path("d/libone.a"), b.path("e/libone.a")).unwrap(); assert!(needs(&["-lone"]).len() == 1 && b.program("main", &["main.o", "-Le", "-Ld", "-lone"]).elf.named(NEEDED).is_empty());
-    b.ld(&["-o", "no", "main.o", "-Ld", "-lnone"]).bad(&["cannot find -lnone", "libnone.so", "libnone.a", " d"]); b.ld(&["-o", "no", "main.o", "-Bstatic", "-Ld", "-ltwo"]).bad(&["cannot find -ltwo", "libtwo.a"]);
+    b.ld(&["-o", "no", "main.o", "-Ld", "-lnone"]).bad(&["cannot find -lnone", "libnone.so", "libnone.a", " d"]); b.ld(&["-o", "no", "main.o", "-Bstatic", "-Ld", "-ltwo"]).bad(&["cannot find -ltwo", "libtwo.a"]); b.ld(&["-o", "no", "main.o", "-Bstatic", "-Ld", "-l:libone.so"]).bad(&["libone.so is a shared library"]);
 }
 
 /// Another name for something, given on the command line; and calls that go to a wrapper.
