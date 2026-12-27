@@ -143,7 +143,7 @@ pub fn file_of(o: &Object, names: &Names, options: &crate::options::Options, get
     // The linker writes the address of everything that the code uses into a section of its own, which is not part of the finished file.
     symbols.push(elf::Symbol { name: "slots".into(), local: true, section: Some(slots), ..Default::default() }); let first = symbols.len() - 1;
     let asked: BTreeSet<usize> = o.code.iter()
-        .filter(|e| e.ty == R::MemoryAddrRelSleb64 || !foreign.contains(&(e.index as usize)) && matches!(e.ty, R::MemoryAddrTlsSleb64 | R::GlobalIndexLeb) && matches!(o.symbols[e.index as usize].kind, Kind::Data { .. } | Kind::ForeignData)).map(|e| e.index as usize).collect();
+        .filter(|e| matches!(e.ty, R::MemoryAddrRelSleb64 | R::MemoryAddrTlsSleb64) || !foreign.contains(&(e.index as usize)) && e.ty == R::GlobalIndexLeb && matches!(o.symbols[e.index as usize].kind, Kind::Data { .. } | Kind::ForeignData)).map(|e| e.index as usize).collect();
     let answers = section(&mut sections, ".answers", PROGBITS, 0); for s in asked.iter().map(|s| there(*s as u32)).collect::<Result<Vec<_>>>()?.into_iter().chain(first..symbols.len()) { let at = sections[answers].room(8, 8); sections[answers].relocs.push(Reloc { at, kind: ABS64, symbol: s, addend: 0 }) }
 
     let mut f = lld("data.o", elf::object(&sections, &symbols), "data.elf")?; let mut answers = f.words(".answers"); let start = answers.pop().context("no answers")?;

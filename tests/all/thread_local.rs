@@ -31,11 +31,17 @@ fn at_a_distance() {
 /// Two libraries and the program, each with some; all four models that the compiler knows.
 #[test]
 fn every_model() {
-    for model in ["global-dynamic", "local-exec"] {
+    for model in ["global-dynamic", "local-dynamic", "local-exec"] {
         let b = bench(); let text = |n: &str, v: i32| format!("_Thread_local int {n} = {v}; static _Thread_local int s{n} = {v}; int get_{n}(void) {{ return {n}++ + s{n}--; }}"); let flag = format!("-ftls-model={model}"); let pic: &[&str] = if model == "local-exec" { &["-fPIE"] } else { &["-fPIC"] };
         b.cc_with("main", &[pic, &[&flag]].concat(), &format!("{C} {ASK} {} int get_a(void), get_b(void); void _start(void) {{ for (int i = 0; i < 2; i++) {{ number(get_m()); number(get_a()); number(get_b()); }} leave(0); }}", text("m", 1))); let flag = if model == "local-exec" { "-ftls-model=global-dynamic".to_string() } else { flag };
         b.cc_with("a", &["-fPIC", &flag], &text("a", 10)).cc_with("b", &["-fPIC", &flag], &text("b", 100)); b.lib("liba.so", &["a.o"]); b.lib("libb.so", &["b.o"]); b.program("main", &["main.o", "liba.so", "libb.so"]); assert_eq!(b.go(&["main", "liba.so", "libb.so"]).0, "2 20 200 2 20 200 ", "{model}");
     }
+}
+
+/// A library's that others see, and that are there from the start: the compiler has said that they are the library's own, as Mesa does with its current context.
+#[test]
+fn shown_and_there_from_the_start() {
+    let b = bench(); b.cc_with("l", &["-fPIC", "-ftls-model=initial-exec"], "_Thread_local int shown = 3; int l(void) { return shown++; }").cc("main", &format!("{C} {ASK} int l(void); extern _Thread_local int shown; void _start(void) {{ number(l()); shown += 10; number(l()); leave(0); }}")); b.lib("libl.so", &["l.o"]); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "3 14 ");
 }
 
 /// Between the objects of one file.
