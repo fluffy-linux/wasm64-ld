@@ -58,6 +58,13 @@ fn archives() {
     for libs in ["ALL", "lib1.a:liball.a", "x.a,liball.a"] { assert_eq!(b.lib("libs.so", &["main.o", "d/liball.a", "--exclude-libs", libs]).elf.gives(), ["_start", "value"], "{libs}"); }
 }
 
+/// An archive that has only its members' names, as meson makes them.
+#[test]
+fn thin_archives() {
+    let b = bench(); b.cc("one", "int one(void) { return 1; }"); prints(&b, "int one(void); int value(void) { return one(); }"); std::fs::create_dir(b.path("d")).unwrap(); b.run("llvm-ar", &["rcsT", "d/libt.a", "one.o"]).good(); assert!(b.read("d/libt.a").starts_with(b"!<thin>\n"));
+    assert_eq!(b.lib("libs.so", &["main.o", "d/libt.a"]).elf.gives(), ["_start", "one", "value"]); for more in [&[][..], &["--whole-archive"], &["-u", "one"]] { assert_eq!(b.lib("libs.so", &[&["main.o", "d/libt.a", "--exclude-libs", "ALL"], more].concat()).elf.gives(), ["_start", "value"], "{more:?}"); }
+}
+
 /// Of two that give a name the first one counts, the program before its libraries; and all of them mean the same.
 #[test]
 fn one_name_for_all() {

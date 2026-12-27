@@ -60,7 +60,7 @@ fn link(o: &options::Options, dir: &Path) -> Result<u8> {
     let joined = std::fs::read(file("joined.o"))?; let mut object = object::read(&joined)?;
     for n in &o.required { ensure!(object.symbols.iter().any(|s| s.name == n && s.defined()), "undefined symbol: {n}, which --require-defined asks for") }
     // --exclude-libs: what comes from these archives is not for other files.
-    let mut inside = HashSet::new(); for x in o.objects.iter().filter(|x| o.exclude.iter().any(|n| n == "ALL" || Some(n.as_str()) == Path::new(x).file_name().and_then(|f| f.to_str()))) { inside.extend(object::archive_names(&std::fs::read(x).unwrap_or_default())?) }
+    let mut inside = HashSet::new(); for x in o.objects.iter().filter(|x| !x.starts_with('-') && o.exclude.iter().any(|n| n == "ALL" || Some(n.as_str()) == Path::new(x).file_name().and_then(|f| f.to_str()))) { inside.extend(object::archive_names(Path::new(x)).with_context(|| x.clone())?) }
     for s in object.symbols.iter_mut().filter(|s| s.defined() && inside.contains(s.name)) { s.flags |= SymbolFlags::VISIBILITY_HIDDEN }
 
     // ld.lld is asked twice; if it has complained the link has failed.

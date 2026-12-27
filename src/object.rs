@@ -1,6 +1,8 @@
 //! The one object that `wasm-ld -r` leaves: its sections, and its "linking" section, which names every function and every piece of data, and says which places in the code and the
 //! data depend on them.
 use anyhow::{Context, Result};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use wasmparser::{self as wp, RelocationEntry, SymbolFlags as F};
 
 /// What a name stands for: a function, a global, a tag, each by its number in the object; a piece of data; or something that no other file can name.
@@ -89,12 +91,14 @@ fn symbol<'a>(o: &Object<'a>, s: wp::SymbolInfo<'a>) -> Result<Symbol<'a>> {
         wp::SymbolInfo::Table { flags, .. } | wp::SymbolInfo::Section { flags, .. } => Symbol { name: "", flags, kind: Kind::Other },
     })
 }
-/// The names that the objects in an archive define for others.
-pub fn archive_names(bytes: &[u8]) -> Result<Vec<String>> {
-    let (mut names, mut at) = (vec![], 8); if !bytes.starts_with(b"!<arch>\n") { return Ok(names) }
-    while at + 60 <= bytes.len() {
-        let size: usize = std::str::from_utf8(&bytes[at + 48..at + 58])?.trim().parse()?; let member = &bytes[at + 60..at + 60 + size]; at += 60 + size.next_multiple_of(2);
-        if member.starts_with(b"\0asm") { names.extend(read(member)?.symbols.iter().filter(|s| s.defined() && !s.local()).map(|s| s.name.to_string())) } }
+/// The names that the objects in an archive define for others.  A thin archive has only its members' paths, counted from where it lies: "/N" is the one that begins at byte N of the member "//".
+pub fn archive_names(path: &Path) -> Result<Vec<String>> {
+    let bytes = std::fs::read(path)?; let thin = bytes.starts_with(b"!<thin>\n"); let (mut names, mut at, mut long) = (vec![], 8, &b""[..]); if !thin && !bytes.starts_with(b"!<arch>\n") { return Ok(names) }
+    while let Some(head) = bytes.get(at..at + 60) {
+        let number = |field: &[u8]| -> Result<usize> { Ok(std::str::from_utf8(field)?.trim().parse()?) }; let size = number(&head[48..58])?; at += 60; let elsewhere = thin && head[1].is_ascii_digit();
+        let member = if elsewhere { let name = long.get(number(&head[1..16])?..).context("no such name")?; let name = &name[..name.windows(2).position(|w| w == b"/\n").context("a name without an end")?]; std::fs::read(path.with_file_name("").join(std::ffi::OsStr::from_bytes(name)))? }
+            else { let m = bytes.get(at..at + size).context("it is cut off")?; at += size.next_multiple_of(2); if head.starts_with(b"//") { long = m } m.to_vec() };
+        if member.starts_with(b"\0asm") { names.extend(read(&member)?.symbols.iter().filter(|s| s.defined() && !s.local()).map(|s| s.name.to_string())) } }
     Ok(names)
 }
 impl<'a> Object<'a> {
