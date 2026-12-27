@@ -13,6 +13,12 @@ fn joined_and_linked() {
     b.lib("libtwo.so", &["two.o"]); b.ld(&["-r", "-o", "no.o", "one.o", "libtwo.so"]).bad(&["libtwo.so", "shared library"]);
 }
 
+/// A weak function whose place another took is in the joined object still, without a name.
+#[test]
+fn a_weak_function_that_lost() {
+    let b = bench(); b.cc("one", "__attribute__((weak)) int w(void) { return 1; } int one(void) { return w(); }").cc("two", "int w(void) { return 2; }"); b.cc("main", &format!("{C} int one(void); void _start(void) {{ number(one()); leave(0); }}")); b.ld(&["-r", "-o", "both.o", "one.o", "two.o"]).good(); b.program("main", &["main.o", "both.o"]); assert_eq!(b.go(&["main"]).0, "2 ");
+}
+
 #[test]
 fn joined_with_thread_local_data() {
     let b = bench(); b.cc("one", "_Thread_local int a = 3; _Thread_local int zero; static _Thread_local int own = 40; int one(void) { return a + zero + own++; }").cc("two", "extern _Thread_local int a; _Thread_local int b = 500; int two(void) { zero: return a++ + b; }").cc("main", &format!("{C} int one(void), two(void); _Thread_local char first = 1; void _start(void) {{ number(one()); number(two()); number(one()); number(first); leave(0); }}"));

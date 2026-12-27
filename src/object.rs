@@ -49,7 +49,8 @@ pub fn read(bytes: &[u8]) -> Result<Object<'_>> {
         wp::Payload::CustomSection(c) => match c.as_known() {
             wp::KnownCustom::Linking(l) => linking = Some(l),
             wp::KnownCustom::Reloc(r) if matches!(c.name(), "reloc.CODE" | "reloc.DATA") => relocs.push((c.name(), r)),
-            wp::KnownCustom::Name(n) => for s in n { if let Ok(wp::Name::Function(m)) = s { for n in m { let n = n?; o.names.insert(n.index, n.name); } } },
+            // (After a second -r wasm-ld counts names that it doesn't write, those of functions whose place others took.  Names are only for messages and for who debugs.)
+            wp::KnownCustom::Name(n) => for s in n { if let Ok(wp::Name::Function(m)) = s { for n in m.into_iter().map_while(Result::ok) { o.names.insert(n.index, n.name); } } },
             _ => {} },
         _ => {} } }
     for part in linking.context("it is no object: it has no section \"linking\"")? { match part? {
