@@ -49,6 +49,12 @@ fn strip_through_a_link() {
     let b = bench(); some(&b); let original = b.read("libl.so"); b.write("d/libl.so.1.2", &original); std::os::unix::fs::symlink("libl.so.1.2", b.path("d/libl.so")).unwrap(); b.tool("strip", &["d/libl.so"]).good();
     assert!(std::fs::symlink_metadata(b.path("d/libl.so")).unwrap().file_type().is_symlink()); assert!(b.read("d/libl.so.1.2").len() < original.len());
 }
+/// -p: with the time of the old file, of ours and of others.
+#[test]
+fn strip_and_the_time() {
+    let b = bench(); some(&b); let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000); let time = |n: &str| std::fs::metadata(b.path(n)).unwrap().modified().unwrap();
+    for (tool, args) in [("strip", &["-p", "libl.so"][..]), ("strip", &["--preserve-dates", "-o", "new.so", "libl.so"]), ("objcopy", &["-p", "libl.so", "newer.so"]), ("strip", &["-p", "l.o"])] { for f in ["libl.so", "l.o"] { std::fs::File::open(b.path(f)).unwrap().set_modified(old).unwrap(); } b.tool(tool, args).good(); assert_eq!(time(args.last().unwrap()), old, "{tool} {args:?}"); if args.contains(&"new.so") { assert_eq!(time("new.so"), old) } }
+}
 
 #[test]
 fn objcopy() {

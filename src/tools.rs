@@ -27,10 +27,10 @@ fn half(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
 /// strip [OPTION...] FILE..., strip -o OUT FILE; objcopy [OPTION...] IN [OUT].  Of the options only those that say what goes, and --dump-section, which writes a section of the ELF half
 /// to a file (libcap finds a program's interpreter that way).
 fn stripped(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
-    let (mut files, mut out, mut names, mut others, mut dumps) = (vec![], None, tool == "strip", vec![], vec![]); let mut rest = args.into_iter();
+    let (mut files, mut out, mut names, mut others, mut dumps, mut time) = (vec![], None, tool == "strip", vec![], vec![], false); let mut rest = args.into_iter();
     while let Some(a) = rest.next() { match a.as_str() {
         "-o" => out = Some(rest.next().context("-o without a name")?), "-s" | "--strip-all" | "--strip-unneeded" | "--strip-all-gnu" => names = true, "-g" | "-S" | "-d" | "--strip-debug" => names = false,
-        "-p" | "--preserve-dates" | "-D" | "--enable-deterministic-archives" | "-U" | "-v" | "--verbose" | "-x" | "-X" | "--discard-all" | "--discard-locals" => {}
+        "-p" | "--preserve-dates" => { time = true; others.push(a) } "-D" | "--enable-deterministic-archives" | "-U" | "-v" | "--verbose" | "-x" | "-X" | "--discard-all" | "--discard-locals" => {}
         "--dump-section" => dumps.push(rest.next().context("a value is missing")?), _ if a.starts_with("--dump-section=") => dumps.push(a[15..].into()),
         "-R" | "-K" | "-N" | "-j" => { others.push(a); others.push(rest.next().context("a value is missing")?) } _ if a.starts_with("--remove-section=") || a.starts_with("--keep-symbol=") => others.push(a),
         _ if a.starts_with('-') => bail!("{a}: a file of this world has nothing that this option could mean"), _ => files.push(a) } }
@@ -44,7 +44,8 @@ fn stripped(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
         if !file::is(&bytes) { let s = status(llvm, &[others.clone(), vec![if names { "--strip-all" } else { "--strip-debug" }.into(), f.clone(), "-o".into(), to.clone()]].concat())?; if s != 0 { return Ok(s) } continue }
         let done = if names { let (elf, module, resume) = file::take_apart(&bytes)?; let resume = resume.map(nameless).transpose()?; file::put_together(elf, &nameless(&module)?, resume.as_deref()) } else { bytes };
         // Written anew under its name, with its rights: it may be open, or have other names.  Through a link: the file that it names.
-        let to = std::fs::canonicalize(to).map_or(to.clone(), |p| p.display().to_string()); let rights = std::fs::metadata(f)?.permissions(); let new = format!("{to}.{}", std::process::id()); std::fs::write(&new, done)?; std::fs::set_permissions(&new, rights)?; std::fs::rename(&new, &to)?;
+        let to = std::fs::canonicalize(to).map_or(to.clone(), |p| p.display().to_string()); let old = std::fs::metadata(f)?; let new = format!("{to}.{}", std::process::id()); std::fs::write(&new, done)?;
+        if time { std::fs::File::options().write(true).open(&new)?.set_modified(old.modified()?)? } std::fs::set_permissions(&new, old.permissions())?; std::fs::rename(&new, &to)?;
     }
     Ok(0)
 }
