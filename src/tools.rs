@@ -2,7 +2,7 @@
 //! get its ELF half, which has the names, versions and relocations; for its code objdump -d gets the module.  strip takes the functions' names away: nothing else is there that a program
 //! doesn't need.  All other files are left to LLVM's tools.
 use crate::{file, status};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::path::Path;
 use wasm_encoder::Section;
 
@@ -34,7 +34,7 @@ fn stripped(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
         "--dump-section" => dumps.push(rest.next().context("a value is missing")?), _ if a.starts_with("--dump-section=") => dumps.push(a[15..].into()),
         "-R" | "-K" | "-N" | "-j" => { others.push(a); others.push(rest.next().context("a value is missing")?) } _ if a.starts_with("--remove-section=") || a.starts_with("--keep-symbol=") => others.push(a),
         _ if a.starts_with('-') => bail!("{a}: a file of this world has nothing that this option could mean"), _ => files.push(a) } }
-    if tool == "objcopy" { let to = files.split_off(1); out = to.into_iter().next().or(out) }
+    ensure!(!files.is_empty(), "no input files"); if tool == "objcopy" { let to = files.split_off(1); out = to.into_iter().next().or(out) }
     for f in &files {
         let bytes = std::fs::read(f).with_context(|| f.clone())?; let to = out.as_ref().unwrap_or(f);
         if !dumps.is_empty() && file::is(&bytes) {

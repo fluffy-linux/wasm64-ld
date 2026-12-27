@@ -40,6 +40,9 @@ fn strip() {
     b.write("p.so", &original); let p = b.path("p.so"); std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o750)).unwrap(); let old = std::fs::metadata(&p).unwrap(); b.tool("strip", &["p.so"]).good(); let new = std::fs::metadata(&p).unwrap(); assert_eq!(new.mode() & 0o777, 0o750); assert_ne!(new.ino(), old.ino()); assert_eq!(std::fs::read_dir(&b.dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_str().unwrap().starts_with("p.so")).count(), 1);
     b.tool("strip", &["nothing.so", "libl.so"]).bad(&["nothing.so"]); b.write("copy.so", &original); b.tool("strip", &["--only-keep-debug", "copy.so"]).bad(&["--only-keep-debug"]); assert_eq!(b.read("copy.so"), original); b.tool("strip", &["-o"]).bad(&[]);
 }
+/// No file at all, or only the name of a section that is called like one.
+#[test]
+fn no_file() { let b = bench(); some(&b); for (tool, args) in [("objcopy", &["-j", "libl.so"][..]), ("strip", &["-R", "libl.so"]), ("objcopy", &[]), ("nm", &["--no-such-option", "libl.so"])] { b.tool(tool, args).bad(&[]); } }
 
 #[test]
 fn objcopy() {
