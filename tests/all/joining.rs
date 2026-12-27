@@ -1,6 +1,5 @@
 //! ld -r: objects joined into one, which is linked later.
 use crate::bench::*;
-use crate::look::*;
 
 /// What is linked from one joined object does the same as what is linked from its parts.
 #[test]
