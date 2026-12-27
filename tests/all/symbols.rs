@@ -73,6 +73,8 @@ fn one_name_for_all() {
     let b = bench(); let lib = "int data = 1; __attribute__((noinline)) int f(void) { return 10; } int call(void) { return f() + data; } int *data_at(void) { return &data; } typedef int F(void); F *f_at(void) { return f; }"; b.cc_with("l", &["-fPIC", "-fsemantic-interposition"], lib);
     prints(&b, "int call(void), f(void); extern int data; int *data_at(void); typedef int F(void); F *f_at(void); int value(void) { return call() + (data_at() == &data) * 100 + (f_at() == f) * 200; }");
     b.lib("libl.so", &["l.o"]); let f = b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "311 "); assert_eq!((f.elf.wants(), f.elf.gives().len()), (vec!["call".into(), "data".into(), "data_at".into(), "f".into(), "f_at".into()], 0));
+    // A list of the names to keep is about the debugger's, not about what a library gives (libtool passes one for C++).
+    b.write("names", "f\n"); assert_eq!(b.lib("libl.so", &["l.o", "-retain-symbols-file", "names"]).elf.gives(), ["call", "data", "data_at", "f", "f_at"]);
     // The program's own take the library's place, in the library too: it gives them because the library names them.
     b.cc("own", "int data = 5; int f(void) { return 50; }"); let f = b.program("main", &["main.o", "own.o", "libl.so"]); assert_eq!(f.elf.gives(), ["data", "f"]); assert_eq!(b.go(&["main", "libl.so"]).0, "355 ");
     // But not where the library has been told to mean its own: for all, for functions, for what is hidden.

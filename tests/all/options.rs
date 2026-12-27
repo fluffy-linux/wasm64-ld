@@ -82,3 +82,11 @@ fn directories_in_the_next_word() {
 /// --require-defined is -u, and an error if nobody has the name.
 #[test]
 fn a_name_that_has_to_be_there() { let b = bench(); b.cc("m", "void _start(void) {} int f(void) { return 1; }"); b.program("m", &["m.o", "--require-defined=f", "-u", "nowhere"]); b.ld(&["-o", "x", "m.o", "--require-defined=nowhere"]).bad(&["nowhere"]); }
+
+/// As clang calls it, with words of its own.
+#[test]
+fn called_by_clang() {
+    let b = bench(); std::fs::create_dir(b.path("bin")).unwrap(); std::os::unix::fs::symlink(LD, b.path("bin/ld")).unwrap(); let clang = |args: &[&str]| b.run("clang", &[&["--target=wasm64-unknown-linux-gnu", "-Bbin", "-O2", "-nostdlib", "-ffreestanding"], args].concat()); b.write("l.c", "int f(int a) { return a * 2; }").write("m.c", format!("{C} int f(int); void _start(void) {{ number(f(21)); leave(0); }}"));
+    for args in [&["-fPIC", "-shared", "-Wl,-soname,libl.so", "-o", "libl.so", "l.c"][..], &["-o", "m", "m.c", "-L.", "-ll", "-Wl,--as-needed", "-Wl,-O1", "-Wl,--build-id"]] { let d = clang(args); assert!(d.status == Some(0) && d.err.is_empty(), "{d:?}"); } let f = b.look("m"); assert_eq!((f.elf.string(f.elf.segment(3).unwrap().at).as_str(), f.elf.named(NEEDED)), (LOADER, vec!["libl.so".into()])); assert_eq!(b.go(&["m", "libl.so"]).0, "42 ");
+    let d = clang(&["-shared", "-o", "no.so", "l.c", "-Wl,--no-such-option"]); assert_ne!(d.status, Some(0)); assert!(d.err.contains("--no-such-option"));
+}

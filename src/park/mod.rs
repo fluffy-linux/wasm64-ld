@@ -188,3 +188,64 @@ fn park(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     let done = out.modules(&w)?; check(&done.0).context("the rewritten program is wrong")?; Ok(done)
 }
 fn check(bytes: &[u8]) -> Result<()> { wp::Validator::new_with_features(wp::WasmFeatures::all()).validate_all(bytes)?; Ok(()) }
+
+/// What wasm-opt doesn't leave today, but could: blocks with parameters, hints, tables, exports and lists of its own.  That a program does the same after all this, tests/all says.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_encoder::{BlockType, ValType::*};
+    /// A module with the imports that every one has, a system call (function 0, of type 0) and FUNCTIONS, by type 1: i64 -> i64.  More sections come from `more`, asked before each of ours.
+    fn module(functions: &[&[I]], more: impl Fn(u8, &mut we::Module)) -> Vec<u8> {
+        let mut m = we::Module::new(); let mut t = we::TypeSection::new(); t.ty().function([I64; 7], [I64]); t.ty().function([I64], [I64]); t.ty().function([I64, I64], [I64]); m.section(&t); let mut i = we::ImportSection::new(); i.import("linux", "syscall", we::EntityType::Function(0));
+        i.import("env", "__indirect_function_table", we::TableType { element_type: we::RefType::FUNCREF, table64: false, minimum: 0, maximum: None, shared: false }); m.section(&i); let mut f = we::FunctionSection::new(); for _ in functions { f.function(1); } m.section(&f); for s in [4, 5, 6, 7, 8, 9, 12] { more(s, &mut m) } let mut c = we::CodeSection::new(); for f in functions { c.function(&write::function(vec![(1, I64)], f)); } m.section(&c); more(11, &mut m); m.finish()
+    }
+    fn ask() -> Vec<I<'static>> { let mut c = vec![I::I64Const(172)]; c.extend((0..6).map(|_| I::I64Const(0))); c.push(I::Call(0)); c }
+    /// A finished module.  (`read` refuses one: it has a global of its own.)
+    #[derive(Default)]
+    struct Finished<'a> { bodies: Vec<wp::FunctionBody<'a>>, imported: u32, hints: Vec<(u32, wp::BranchHint)>, tables: usize, exports: Vec<(&'a str, u32)> }
+    fn finished(bytes: &[u8]) -> Finished<'_> {
+        let mut f = Finished::default(); for part in wp::Parser::new(0).parse_all(bytes) { match part.unwrap() { wp::Payload::CodeSectionEntry(b) => f.bodies.push(b), wp::Payload::ImportSection(r) => f.imported = r.into_imports().filter(|i| matches!(i.as_ref().unwrap().ty, wp::TypeRef::Func(_))).count() as u32, wp::Payload::TableSection(r) => f.tables = r.count() as usize,
+            wp::Payload::ExportSection(r) => f.exports = r.into_iter().map(|e| e.unwrap()).map(|e| (e.name, e.index)).collect(), wp::Payload::CustomSection(c) => if let wp::KnownCustom::BranchHints(b) = c.as_known() { for h in b { let h = h.unwrap(); f.hints.extend(h.hints.into_iter().map(|x| (h.func, x.unwrap()))) } }, _ => {} } } f
+    }
+    /// Each hint in the module stands at an `if` or a `br_if`: function, instruction, likely.
+    fn hints(bytes: &[u8]) -> Vec<(u32, String, bool)> {
+        let f = finished(bytes); f.hints.iter().map(|(n, h)| { let b = &f.bodies[(n - f.imported) as usize]; let op = b.get_operators_reader().unwrap().into_iter_with_offsets().map(|o| o.unwrap()).find(|o| o.1 == b.range().start + h.func_offset as usize).expect("a hint inside of an instruction").0; (n - f.imported, format!("{op:?}").split(' ').next().unwrap().to_string(), h.taken) }).collect()
+    }
+
+    #[test]
+    fn hints_stay_where_they_were() {
+        // Function 1 is changed, as it calls the kernel, and it goes on at this branch; function 2 isn't.
+        let branch = [I::Block(BlockType::Empty), I::LocalGet(0), I::I32WrapI64, I::BrIf(0), I::Nop, I::End, I::LocalGet(0)]; let at = |c: &[I]| write::function(vec![(1, I64)], c).byte_len() as u32 - 1; let mut a = ask(); a.push(I::Drop); a.extend(branch.clone()); let places = [at(&a[..a.len() - 4]), at(&branch[..3])];
+        let bytes = module(&[&a, &branch], |s, m| if s == 12 { let mut h = we::BranchHints::new(); for (f, at) in [1, 2].iter().zip(places) { h.function_hints(*f, [we::BranchHint { branch_func_offset: at, branch_hint_value: 1 }]); } m.section(&h); }); assert_eq!(hints(&bytes), [(0, "BrIf".into(), true), (1, "BrIf".into(), true)]);
+        let (program, resume) = prepare(&bytes).unwrap(); assert_eq!(hints(&program), [(0, "BrIf".into(), true), (1, "BrIf".into(), true)]); assert_eq!(hints(&resume), [(0, "BrIf".into(), true)]);
+    }
+    #[test]
+    fn blocks_with_parameters() {
+        let mut f = ask(); f.extend([I::LocalGet(0), I::Block(BlockType::FunctionType(2)), I::I64Add]); f.extend(ask()); f.extend([I::I64Mul, I::End, I::LocalGet(0), I::I64Eqz, I::If(BlockType::FunctionType(1))]); f.extend(ask()); f.extend([I::I64Sub, I::Else, I::LocalSet(1)]); f.extend(ask()); f.extend([I::LocalGet(1), I::I64Xor, I::End]);
+        let (program, resume) = prepare(&module(&[&f], |_, _| {})).unwrap(); assert!(finished(&program).bodies.len() > 1 && finished(&resume).bodies.len() > 1);
+        let mut f = vec![I::LocalGet(0), I::Loop(BlockType::FunctionType(1))]; f.extend(ask()); f.extend([I::I64Add, I::End]); assert!(format!("{:#}", prepare(&module(&[&f], |_, _| {})).unwrap_err()).contains("with parameters"));
+    }
+    #[test]
+    fn tables_exports_and_lists_of_its_own() {
+        let mut f = ask(); f.extend([I::I32Const(0), I::CallIndirect { type_index: 1, table_index: 1 }]); let bytes = module(&[&f, &[I::LocalGet(0)]], |s, m| match s { 4 => { let mut t = we::TableSection::new(); t.table(we::TableType { element_type: we::RefType::FUNCREF, table64: false, minimum: 3, maximum: Some(3), shared: false }); m.section(&t); } 7 => { let mut e = we::ExportSection::new(); e.export("f", we::ExportKind::Func, 1); m.section(&e); }
+            9 => { let mut e = we::ElementSection::new(); e.active(Some(1), &we::ConstExpr::i32_const(0), we::Elements::Expressions(we::RefType::FUNCREF, vec![we::ConstExpr::ref_func(2), we::ConstExpr::ref_null(we::HeapType::FUNC)].into())); m.section(&e); } _ => {} });
+        assert!(read(&bytes).unwrap().taken().unwrap().contains(&2)); let p = prepare(&bytes).unwrap().0; let f = finished(&p); assert_eq!(f.tables, 3, "its own, the polls', and the callers'"); assert!(f.exports.contains(&("f", 1)) && f.exports.contains(&(POLLS, 2)));
+    }
+    #[test]
+    fn what_it_does_not_know() {
+        let wrong = |functions: &[&[I]], more: &dyn Fn(u8, &mut we::Module)| format!("{:#}", prepare(&module(functions, more)).unwrap_err()); let plain: &[I] = &[I::LocalGet(0)]; let number = we::GlobalType { val_type: I32, mutable: true, shared: false };
+        for section in [5, 6, 8, 11] { let e = wrong(&[plain], &|s, m| if s == section { match s { 5 => { let mut x = we::MemorySection::new(); x.memory(we::MemoryType { minimum: 1, maximum: None, memory64: false, shared: false, page_size_log2: None }); m.section(&x); } 6 => { let mut x = we::GlobalSection::new(); x.global(number, &we::ConstExpr::i32_const(0)); m.section(&x); } 8 => { m.section(&we::StartSection { function_index: 1 }); } _ => { let mut x = we::DataSection::new(); x.passive([1]); m.section(&x); } } }); assert!(e.contains("of its own"), "{section}: {e}"); }
+        let mut f = ask(); f.extend([I::Block(BlockType::Empty), I::RefNull(we::HeapType::FUNC), I::BrOnNull(0), I::Drop, I::End]); assert!(wrong(&[&f], &|_, _| {}).contains("BrOnNull")); let mut f = ask(); f.push(I::ElemDrop(0)); assert!(wrong(&[&f], &|s, m| if s == 9 { let mut e = we::ElementSection::new(); e.passive(we::Elements::Functions(vec![1].into())); m.section(&e); }).contains("ElemDrop"));
+        assert!(wrong(&[&[I::LocalGet(0), I::RefNull(we::HeapType::Concrete(1)), I::CallRef(1)]], &|_, _| {}).contains("CallRef")); let once = tick::looks(&complete(&module(&[plain], |_, _| {})).unwrap()).unwrap(); assert!(format!("{:#}", tick::looks(&once).unwrap_err()).contains("polls already"));
+    }
+    /// The verifier sees what the rewriting must not do: a word of the original that is lost or another, and a call after which nobody looks whether the program leaves.
+    #[test]
+    fn the_verifier() {
+        let mut f = ask(); f.extend([I::LocalGet(0), I::I64Add]); let bytes = tick::looks(&complete(&module(&[&f], |_, _| {})).unwrap()).unwrap(); let p = read(&bytes).unwrap(); let polls = p.polls().unwrap(); let w = World { types: p.types.clone(), funcs: p.funcs.clone(), input: p, more: RefCell::default(), syscall: 0, sp: 1, polls, memory: None, may: HashSet::from([1]) };
+        w.input.functions(&bytes, |f, v, body| {
+            let tree = tree::read(v, body, &w, f)?; let mut m = Module::new(false, 100); let r = Rewriting::new(&w, &tree, 0, &mut m)?; let pads = r.pads.len(); let ours = (100, 101); let right = r.program()?.0.into_raw_body(); assert_eq!(m.helper(Helper::Syscall), 100); verify::function(&w, f, body, &right, pads, ours)?;
+            let ops = wp::FunctionBody::new(wp::BinaryReader::new(&right, 0)).get_operators_reader()?.into_iter_with_offsets().collect::<Result<Vec<_>, _>>()?; let first = ops[0].1; let mut refused = 0;
+            for skip in 0..ops.len() - 1 { let mut new = right[..first].to_vec(); for (i, (_, at)) in ops.iter().enumerate() { if i != skip { new.extend(&right[*at..ops.get(i + 1).map_or(right.len(), |x| x.1)]) } } let same = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| verify::function(&w, f, body, &new, pads, ours).is_ok())); if !matches!(same, Ok(true)) { refused += 1 } }
+            assert!(refused * 10 >= ops.len() * 7, "of {} words it misses only {refused}", ops.len()); Ok(()) }).unwrap();
+    }
+}

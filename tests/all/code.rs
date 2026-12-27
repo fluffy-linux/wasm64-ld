@@ -208,5 +208,5 @@ fn the_address_of_a_system_call() {
 fn less_work_and_fewer_names() {
     let b = bench(); b.cc("main", &format!("{C} static __attribute__((noinline)) int f(int n) {{ return n < 2 ? n : f(n - 1) + f(n - 2); }} void _start(void) {{ number(f(12)); leave(0); }}"));
     let named = b.program("main", &["main.o"]); for args in [&["-O0"][..], &["-O1"], &["-O3"], &["-s"], &["--strip-all"], &["-S"]] { let f = b.program("main", &[&["main.o"], args].concat()); assert_eq!(b.go(&["main"]).0, "144 ", "{args:?}"); let no = matches!(args[0], "-s" | "--strip-all"); assert_eq!(f.module.has("f"), !no, "{args:?}"); assert_eq!(f.sections.contains(&"name".into()), !no); }
-    assert!(named.module.has("f") && named.module.hints > 0);
+    assert!(named.module.has("f") && !named.module.hints.is_empty());
 }

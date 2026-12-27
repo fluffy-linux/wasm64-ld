@@ -79,19 +79,21 @@ impl Elf {
 pub struct Function { pub name: String, pub ty: wp::FuncType, pub ops: Vec<String> }
 /// A module, as far as the tests look at one.  Instructions are what wasmparser calls them, in one word with their numbers: LocalGet { local_index: 0 }.
 #[derive(Default)]
-pub struct Module { pub types: Vec<wp::FuncType>, pub imports: Vec<(String, String, wp::TypeRef)>, pub functions: Vec<Function>, pub table: Vec<u32>, pub exports: Vec<String>, pub imported: u32, pub hints: usize }
+pub struct Module { pub types: Vec<wp::FuncType>, pub imports: Vec<(String, String, wp::TypeRef)>, pub functions: Vec<Function>, pub table: Vec<u32>, pub exports: Vec<String>, pub imported: u32, pub hints: Vec<String> }
 impl Module {
     pub fn read(bytes: &[u8]) -> Module {
-        wp::Validator::new_with_features(wp::WasmFeatures::all()).validate_all(bytes).expect("no valid module"); let mut m = Module::default(); let (mut types, mut names) = (vec![], HashMap::new());
+        wp::Validator::new_with_features(wp::WasmFeatures::all()).validate_all(bytes).expect("no valid module"); let mut m = Module::default(); let (mut types, mut names, mut hints, mut places) = (vec![], HashMap::new(), vec![], vec![]);
         for part in wp::Parser::new(0).parse_all(bytes) { match part.unwrap() {
             wp::Payload::TypeSection(r) => m.types = r.into_iter_err_on_gc_types().map(|t| t.unwrap()).collect(),
             wp::Payload::ImportSection(r) => for i in r.into_imports() { let i = i.unwrap(); if let wp::TypeRef::Func(t) = i.ty { types.push(t); m.imported += 1 } m.imports.push((i.module.into(), i.name.into(), i.ty)) },
             wp::Payload::FunctionSection(r) => types.extend(r.into_iter().map(|t| t.unwrap())), wp::Payload::ExportSection(r) => m.exports = r.into_iter().map(|e| e.unwrap().name.to_string()).collect(),
             wp::Payload::ElementSection(r) => for e in r { let e = e.unwrap(); if let wp::ElementKind::Active { table_index: None | Some(0), .. } = e.kind { if let wp::ElementItems::Functions(l) = e.items { m.table.extend(l.into_iter().map(|f| f.unwrap())) } } },
-            wp::Payload::CodeSectionEntry(b) => { let n = m.functions.len(); let ty = m.types[types[m.imported as usize + n] as usize].clone(); m.functions.push(Function { name: String::new(), ty, ops: b.get_operators_reader().unwrap().into_iter().map(|o| format!("{:?}", o.unwrap())).collect() }) }
+            wp::Payload::CodeSectionEntry(b) => { places.push(b.clone()); let n = m.functions.len(); let ty = m.types[types[m.imported as usize + n] as usize].clone(); m.functions.push(Function { name: String::new(), ty, ops: b.get_operators_reader().unwrap().into_iter().map(|o| format!("{:?}", o.unwrap())).collect() }) }
             wp::Payload::CustomSection(c) => match c.as_known() { wp::KnownCustom::Name(n) => for s in n { if let Ok(wp::Name::Function(l)) = s { for n in l { let n = n.unwrap(); names.insert(n.index, n.name.to_string()); } } },
-                wp::KnownCustom::BranchHints(b) => m.hints = b.into_iter().map(|f| f.unwrap().hints.count() as usize).sum(), _ => {} },
+                wp::KnownCustom::BranchHints(b) => for f in b { let f = f.unwrap(); for h in f.hints { hints.push((f.func, h.unwrap().func_offset)) } }, _ => {} },
             _ => {} } }
+        // What a hint stands at: a branch, and never the middle of something else.
+        m.hints = hints.iter().map(|(f, at)| { let b = &places[(f - m.imported) as usize]; let op = b.get_operators_reader().unwrap().into_iter_with_offsets().map(|o| o.unwrap()).find(|o| o.1 == b.range().start + *at as usize).expect("a hint inside of an instruction").0; assert!(matches!(op, wp::Operator::If { .. } | wp::Operator::BrIf { .. }), "a hint at {op:?}"); format!("{op:?}") }).collect();
         for (i, f) in m.functions.iter_mut().enumerate() { f.name = names.remove(&(m.imported + i as u32)).unwrap_or_default() } m
     }
     #[track_caller]
