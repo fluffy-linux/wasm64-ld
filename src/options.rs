@@ -46,8 +46,8 @@ const KNOWN: &[(To, &[&str])] = &[
 ];
 const WITH_VALUE: &[(To, &[&str])] = &[
     (Nothing, &["hash-style", "sort-section", "rpath-link", "plugin", "plugin-opt", "icf", "thread-count", "cref", "color-diagnostics", "build-id", "threads", "compress-debug-sections", "a", "retain-symbols-file"]),
-    (Names, &["soname", "h", "rpath", "version-script", "dynamic-list", "defsym", "export-dynamic-symbol", "export-dynamic-symbol-list", "unresolved-symbols", "filter", "auxiliary"]),
-    (Objects, &["wrap", "trace-symbol", "y", "Map", "mllvm"]),
+    (Names, &["soname", "rpath", "version-script", "dynamic-list", "defsym", "export-dynamic-symbol", "export-dynamic-symbol-list", "unresolved-symbols", "filter", "auxiliary"]),
+    (Objects, &["wrap", "trace-symbol", "Map", "mllvm"]),
 ];
 /// Values of -z: for ld.lld those that say something about names or that ld.so reads.
 const Z_NAMES: &[&str] = &["defs", "undefs", "nodelete", "nodlopen", "initfirst", "interpose", "origin", "global", "now", "nodefaultlib", "dynamic-undefined-weak", "nodynamic-undefined-weak"];
@@ -124,7 +124,7 @@ impl Options {
             "T" | "script" => bail!("a linker script: this linker has one layout, and can't follow another"),
             "init" | "fini" => bail!("there is no such function here: __attribute__ ((constructor)) or ((destructor)) says the same"),
             _ => {} }
-        if let (Some(to), None) = (find(KNOWN), &joined) { let shared = matches!(name, "shared" | "Bshareable"); self.shared |= shared; self.give(to, format!("--{}", if shared { "shared" } else { name })); return Ok(()) }
+        if let (Some(to), None) = (find(KNOWN), &joined) { let shared = matches!(name, "shared" | "Bshareable"); self.shared |= shared; self.give(to, if name.len() == 1 { a.into() } else { format!("--{}", if shared { "shared" } else { name }) }); return Ok(()) }
         // (Only "=" joins a value to these: --build-id alone is one of the above.)
         if let Some(to) = find(WITH_VALUE) { let v = next()?; self.give(to, format!("--{name}={v}")); return Ok(()) }
         if name.starts_with("lto-") || name.starts_with("thinlto-") { self.objects.push(a.into()); return Ok(()) }

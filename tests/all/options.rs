@@ -43,3 +43,10 @@ fn where_libraries_are_looked_for() {
     // Another machine's: a shared library, and an archive.
     std::fs::create_dir(b.path("pc")).unwrap(); b.write("pc.c", "int f(void) { return 2; }"); b.run("gcc", &["-c", "-o", "pc/f.o", "pc.c"]).good(); b.run("ar", &["rcs", "pc/libf.a", "pc/f.o"]).good(); b.write("pc/libf.so", b"\x7fELF\x02\x01\x01\0\0\0\0\0"); assert_eq!(needs(&["-Lpc", "-Lroot/lib", "-l:libf.so.1"]), ["libf.so.1"]); b.ar("other/libf.a", &["f.o"]); assert!(needs(&["-Lpc", "-Lother", "-lf"]).is_empty()); b.write("pc/libf.a", "!<arch>\n"); b.write("pc/libf.so", "x"); b.ld(&["-o", "x", "m.o", "-Lpc", "-lf"]).bad(&["pc/libf.so"]);
 }
+
+/// Short names of options that have long ones.
+#[test]
+fn short_names() {
+    let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("f", "int f(void) { return 1; }"); assert_eq!(b.link("libf.so", &["-shared", "-h", "x", "f.o"]).elf.named(SONAME), ["x"]);
+    for (o, says) in [(&["-y", "f"][..], "definition of f"), (&["-t"], "f.o"), (&["-M"], "f.o")] { let d = b.ld(&[&["-o", "m", "m.o", "f.o"], o].concat()); assert!(d.status == Some(0) && d.out.contains(says), "{o:?} {d:?}"); }
+}
