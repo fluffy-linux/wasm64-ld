@@ -20,6 +20,12 @@ fn wrong_files() {
     let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("l", "_Thread_local int t = 1; extern int e; int d = 5; int f(void) { return d + t + e; }"); b.lib("libl.so", &["l.o", "--unresolved-symbols=ignore-all"]); b.write("text.o", "What is this?\n").write("empty.o", "").write("elf.o", b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0").write("elf.so", b"\x7fELF\x02\x01\x01");
     b.ld(&["-o", "out", "m.o", "text.o"]).bad(&["text.o"]); b.ld(&["-o", "out", "m.o", "empty.o"]).bad(&["empty.o"]); b.ld(&["-o", "out", "m.o", "elf.o"]).bad(&["elf.o", "another machine"]); b.write("list", "SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "script"]); b.write("list", "INPUT(l.o) SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "SECTIONS"]); b.write("list", "\u{ff}\u{0}GROUP"); b.write("bytes", b"\xff\xfe\0GROUP"); b.ld(&["-o", "out", "m.o", "bytes"]).bad(&["bytes"]);
 }
+/// Of an object or a shared library only a part, as a full disk leaves it.
+#[test]
+fn files_that_are_cut_off() {
+    let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("l", "_Thread_local int t = 1; extern int e; int d = 5; int f(void) { return d + t + e; }"); b.lib("libl.so", &["l.o"]);
+    for name in ["libl.so", "l.o"] { let whole = b.read(name); let cut = format!("cut.{name}"); for n in [1, 4, 7, 8, 9, 14, 23, 24, 25, 28, 64, 88, 100].into_iter().chain((1..20).map(|i| whole.len() * i / 20)).chain([whole.len() - 1]).filter(|n| *n < whole.len()) { b.write(&cut, &whole[..n]); b.ld(&["-o", "out", "m.o", &cut, "--unresolved-symbols=ignore-all"]).bad(&[&cut]); assert!(!b.is("out"), "{name} up to {n}"); } }
+}
 
 /// The output's place: /dev/null is not taken away (configure and kbuild link there), an old file is replaced and not written into, and a failed link leaves none.
 #[test]

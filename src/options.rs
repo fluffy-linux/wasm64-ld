@@ -151,7 +151,7 @@ impl Options {
     }
     /// A file: an object or an archive, a shared library, or a list of files.
     fn input(&mut self, path: &Path, dir: &Path, by_name: bool) -> Result<()> {
-        let name = path.display().to_string(); let mut start = [0; 8]; use std::io::Read; let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut start)).with_context(|| format!("cannot open {name}"))?; self.read.push(path.into());
+        let name = path.display().to_string(); let mut start = [0; 8]; use std::io::Read; let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut start)).with_context(|| format!("cannot open {name}"))?; self.read.push(path.into()); if start.starts_with(b"\0asm") { file::whole(path).with_context(|| name.clone())? }
         if let Some(half) = file::elf_half(path)? {
             ensure!(!self.relocatable, "{name} is a shared library, which can't be joined"); ensure!(self.dynamic || !by_name, "{name} is a shared library");
             // As -l:NAME: so a library without a soname is needed by its name, and not by the path that it has here; or, given by a path, by that one, as ELF's linkers have it.

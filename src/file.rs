@@ -12,10 +12,16 @@ pub fn is(start: &[u8]) -> bool { start.len() >= ELF_AT + 4 && start.starts_with
 /// Where the ELF file ends.
 fn elf_end(start: &[u8]) -> usize { 14 + (0..5).map(|i| ((start[9 + i] & 127) as usize) << (7 * i)).sum::<usize>() }
 
+/// An error if a WebAssembly file ends before its sections do, or behind: a full disk has cut it off.  LLVM's linker crashes on some of those, and says no name.
+pub fn whole(path: &Path) -> Result<()> {
+    use std::os::unix::fs::FileExt; let f = std::fs::File::open(path)?; let size = f.metadata()?.len(); let mut at = 8;
+    while at < size { let mut b = [0; 11]; let n = f.read_at(&mut b, at)?; let mut len = 0; let mut i = 1; loop { ensure!(i < n, "it is cut off"); len |= ((b[i] & 127) as u128) << (7 * (i - 1)); i += 1; if b[i - 1] & 128 == 0 { break } } at = at.saturating_add(i as u64).saturating_add(len.min(u64::MAX as u128) as u64) }
+    ensure!(at == size, "it is cut off"); Ok(())
+}
 /// The ELF half of the file at PATH; none if it isn't one of ours.
 pub fn elf_half(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut start = [0; ELF_AT + 4]; let mut f = std::fs::File::open(path)?; if f.read_exact(&mut start).is_err() || !is(&start) { return Ok(None) }
-    let mut half = start[ELF_AT..].to_vec(); half.resize(elf_end(&start) - ELF_AT, 0); f.read_exact(&mut half[4..]).with_context(|| path.display().to_string())?; Ok(Some(half))
+    let end = elf_end(&start) as u64; ensure!((ELF_AT as u64 + 4..=f.metadata()?.len()).contains(&end), "{}: it is cut off", path.display()); let mut half = start[ELF_AT..].to_vec(); half.resize(end as usize - ELF_AT, 0); f.read_exact(&mut half[4..]).with_context(|| path.display().to_string())?; Ok(Some(half))
 }
 /// The types of the functions in a file's part of the table, place by place.  It reads only the sections that say so, which come before the code.
 pub fn types(path: &Path) -> Result<Vec<wasmparser::FuncType>> {
