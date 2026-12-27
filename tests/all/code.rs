@@ -19,7 +19,23 @@ fn relocations_in_code() {
 	.globaltype	__stack_pointer, i64
 	.globaltype	__tls_base, i64
 	.section	.text.all,"",@
-	.globl	calls, data, function, got, got_function, tls, type_and_tag, stack, foreign, mine
+	.globl	calls, data, function, got, got_function, tls, type_and_tag, stack, foreign, mine, none
+	.type	none,@function
+	.weak	nobody
+	.hidden	nobody
+	.weak	no_function
+	.hidden	no_function
+	.functype	no_function () -> ()
+none:
+	.functype	none () -> (i64)
+	i64.const nobody+8@MBREL
+	global.get __memory_base
+	i64.add
+	i64.const no_function@TBREL
+	global.get __table_base
+	i64.add
+	i64.add
+	end_function
 	.type	calls,@function
 	.type	data,@function
 	.type	function,@function
@@ -106,6 +122,8 @@ thread:
 	.size	thread, 4
 	.size	there, 4
 	.type	there,@object
+	.size	nobody, 4
+	.type	nobody,@object
 	.section	.custom_section.target_features,"",@
 	.int8	2
 	.ascii	"+\007atomics"
@@ -117,7 +135,9 @@ thread:
     let mine = m.table.iter().position(|x| m.functions[(*x - m.imported) as usize].name == "mine.entry").unwrap(); has(&m, "function", &[&format!("I64Const {{ value: {mine} }}"), TABLE, "I64Add"]); has(&m, "got_function", &[TABLE, &format!("I64Const {{ value: {mine} }}"), "I64Add"]);
     let slots: Vec<Reloc> = f.elf.relocs(); let slot = |kind: u32, name: &str| slots.iter().find(|r| r.kind == kind && r.symbol == name).unwrap_or_else(|| panic!("{kind} {name}: {slots:?}")).clone(); has(&m, "foreign", &[&format!("I64Load {{ memarg: MemArg {{ align: 3, max_align: 3, offset: {}, memory: 0 }} }}", slot(GLOB_DAT, "there").at)]);
     // (One slot for both of its uses.  One that is only called through may be filled later.)
-    slot(GLOB_DAT, "other"); assert_eq!(slots.iter().filter(|r| r.symbol == "other").count(), 1); slot(JUMP_SLOT, "__tls_get_addr"); has(&m, "tls", &["I64Const { value: 0 }", "Call { function_index: ", "I64Add"]); has(&m, "stack", &["GlobalGet { global_index: 0 }", "I64Const { value: 16 }"]);
+    slot(GLOB_DAT, "other"); assert_eq!(slots.iter().filter(|r| r.symbol == "other").count(), 1); slot(JUMP_SLOT, "__tls_get_addr"); has(&m, "tls", &["I64Const { value: 0 }", "Call { function_index: ", "I64Add"]); // What nobody has is at 0, also where the code is going to add a base.
+    has(&m, "none", &["I64Const { value: 8 }", "LocalGet", "I64Sub", "LocalGet", "I64Add"]); has(&m, "none", &["I64Const { value: 0 }", TABLE, "I64Sub", TABLE, "I64Add"]);
+    has(&m, "stack", &["GlobalGet { global_index: 0 }", "I64Const { value: 16 }"]);
     assert!(m.function("type_and_tag").ops.iter().any(|o| o.starts_with("Throw")) && m.functions.len() > 10);
 }
 

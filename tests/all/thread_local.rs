@@ -28,6 +28,8 @@ fn a_librarys_own() {
 fn at_a_distance() {
     let b = bench(); b.cc("l", "__attribute__((tls_model(\"initial-exec\"), visibility(\"hidden\"))) _Thread_local int own = 7; __attribute__((tls_model(\"initial-exec\"))) static _Thread_local int more = 8; int l(void) { return own++ * 10 + more++; }").cc("main", &format!("{C} {ASK} int l(void); _Thread_local long mine = 1; void _start(void) {{ number(l()); number(l()); number(mine); leave(0); }}"));
     let l = b.lib("libl.so", &["l.o"]); assert!(l.elf.relocs().iter().any(|r| (r.kind, r.symbol.as_str()) == (TPREL64, "")) && !l.elf.relocs().iter().any(|r| r.kind == DTPMOD64)); b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "78 89 1 ");
+    // Beside others that are asked for.
+    b.cc("l", "__attribute__((tls_model(\"initial-exec\"))) static _Thread_local int early = 7; static _Thread_local int late = 8; int l(void) { return early++ * 10 + late++; }"); let l = b.lib("libl.so", &["l.o"]); for kind in [TPREL64, DTPMOD64] { assert!(l.elf.relocs().iter().any(|r| (r.kind, r.symbol.as_str()) == (kind, ""))); } b.program("main", &["main.o", "libl.so"]); assert_eq!(b.go(&["main", "libl.so"]).0, "78 89 1 ");
 }
 
 /// Two libraries and the program, each with some; all four models that the compiler knows.

@@ -196,7 +196,7 @@ mod tests {
     use wasm_encoder::{BlockType, ValType::*};
     /// A module with the imports that every one has, a system call (function 0, of type 0) and FUNCTIONS, by type 1: i64 -> i64.  More sections come from `more`, asked before each of ours.
     fn module(functions: &[&[I]], more: impl Fn(u8, &mut we::Module)) -> Vec<u8> {
-        let mut m = we::Module::new(); let mut t = we::TypeSection::new(); t.ty().function([I64; 7], [I64]); t.ty().function([I64], [I64]); t.ty().function([I64, I64], [I64]); m.section(&t); let mut i = we::ImportSection::new(); i.import("linux", "syscall", we::EntityType::Function(0));
+        let mut m = we::Module::new(); let mut t = we::TypeSection::new(); t.ty().function([I64; 7], [I64]); t.ty().function([I64], [I64]); t.ty().function([I64, I64], [I64]); t.ty().function([], [I64, I64]); m.section(&t); let mut i = we::ImportSection::new(); i.import("linux", "syscall", we::EntityType::Function(0));
         i.import("env", "__indirect_function_table", we::TableType { element_type: we::RefType::FUNCREF, table64: false, minimum: 0, maximum: None, shared: false }); m.section(&i); let mut f = we::FunctionSection::new(); for _ in functions { f.function(1); } m.section(&f); for s in [4, 5, 6, 7, 8, 9, 12] { more(s, &mut m) } let mut c = we::CodeSection::new(); for f in functions { c.function(&write::function(vec![(1, I64)], f)); } m.section(&c); more(11, &mut m); m.finish()
     }
     fn ask() -> Vec<I<'static>> { let mut c = vec![I::I64Const(172)]; c.extend((0..6).map(|_| I::I64Const(0))); c.push(I::Call(0)); c }
@@ -220,9 +220,9 @@ mod tests {
         let (program, resume) = prepare(&bytes).unwrap(); assert_eq!(hints(&program), [(0, "BrIf".into(), true), (1, "BrIf".into(), true)]); assert_eq!(hints(&resume), [(0, "BrIf".into(), true)]);
     }
     #[test]
-    fn blocks_with_parameters() {
+    fn blocks_with_parameters_and_results() {
         let mut f = ask(); f.extend([I::LocalGet(0), I::Block(BlockType::FunctionType(2)), I::I64Add]); f.extend(ask()); f.extend([I::I64Mul, I::End, I::LocalGet(0), I::I64Eqz, I::If(BlockType::FunctionType(1))]); f.extend(ask()); f.extend([I::I64Sub, I::Else, I::LocalSet(1)]); f.extend(ask()); f.extend([I::LocalGet(1), I::I64Xor, I::End]);
-        let (program, resume) = prepare(&module(&[&f], |_, _| {})).unwrap(); assert!(finished(&program).bodies.len() > 1 && finished(&resume).bodies.len() > 1);
+        f.extend([I::Block(BlockType::FunctionType(3)), I::LocalGet(0), I::LocalGet(1), I::End]); f.extend(ask()); f.extend([I::I64Add, I::I64Add, I::I64Add]); let (program, resume) = prepare(&module(&[&f], |_, _| {})).unwrap(); assert!(finished(&program).bodies.len() > 1 && finished(&resume).bodies.len() > 1);
         let mut f = vec![I::LocalGet(0), I::Loop(BlockType::FunctionType(1))]; f.extend(ask()); f.extend([I::I64Add, I::End]); assert!(format!("{:#}", prepare(&module(&[&f], |_, _| {})).unwrap_err()).contains("with parameters"));
     }
     #[test]

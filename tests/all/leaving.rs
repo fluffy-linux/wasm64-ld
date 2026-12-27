@@ -196,6 +196,8 @@ fn exceptions() {
 #[test]
 fn more_exceptions() {
     let b = bench(); b.cc("t.s", EXCEPTIONS); b.cc("main", &format!("{C} long ask(long x) {{ say(\".\"); return x; }} long keeps(long); void _start(void) {{ number(keeps(2)); number(keeps(150)); leave(0); }}")); b.program("main", &["main.o", "t.o"]); assert_eq!(b.go(&["main"]).0, "..1 ...300 ");
+    // An object may say what the tag is: it is still the one that all files share.
+    b.cc("tag.s", ".tagtype __cpp_exception i64\n.globl __cpp_exception\n__cpp_exception:\n"); let f = b.program("main", &["main.o", "t.o", "tag.o"]); assert_eq!(b.go(&["main"]).0, "..1 ...300 "); assert_eq!(f.module.imports.iter().filter(|i| i.1 == "__cpp_exception").count(), 1);
     b.cc("old.s", ".tagtype __cpp_exception i64\n.functype f () -> ()\n.functype g () -> ()\n.section .text.f,\"\",@\n.globl f\n.type f,@function\nf:\n.functype f () -> ()\ntry\ncall g\ncatch __cpp_exception\ndrop\nend_try\nend_function\n"); b.ld(&["-shared", "-o", "old.so", "old.o"]).bad(&["f", "old encoding of exceptions"]);
 }
 
