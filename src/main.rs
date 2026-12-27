@@ -72,7 +72,10 @@ fn link(o: &options::Options, dir: &Path) -> Result<u8> {
     // Another file's thread-local data, and a library's own, are found by ELF's __tls_get_addr.
     let tls = object.code.iter().filter(|e| e.ty == R::GlobalIndexLeb).map(|e| &object.symbols[e.index as usize]).any(|s| s.tls() && (o.shared || !s.defined()) || o.shared && matches!(s.name, "__tls_base" | "__tls_static_base") && matches!(s.kind, Kind::Global(_)));
     let get_addr = tls.then(|| object.symbols.iter().position(|s| s.name == "__tls_get_addr").unwrap_or_else(|| { object.symbols.push(Symbol { name: "__tls_get_addr", flags: SymbolFlags::UNDEFINED, kind: Kind::Function(u32::MAX) }); object.symbols.len() - 1 }));
-    let placed = place::names(&object, get_addr, &lld).and_then(|names| { let (mut places, half) = place::file_of(&object, &names, o, get_addr, &lld)?; places.nobodys = names.nobodys; Ok((places, half)) });
+    let placed = place::names(&object, get_addr, &lld).and_then(|names| {
+        // A function's second name is a symbol of that function.
+        for (s, f) in &names.others { let s = &mut object.symbols[*s]; s.kind = Kind::Function(*f); s.flags.remove(SymbolFlags::UNDEFINED) }
+        let (mut places, half) = place::file_of(&object, &names, o, get_addr, &lld)?; places.nobodys = names.nobodys; Ok((places, half)) });
     let (places, half) = match placed { Ok(p) => p, Err(_) if failed.get() != 0 => return Ok(failed.get()), Err(e) => return Err(e) };
 
     std::fs::write(file("code64.wasm"), code::module(&object, &places, !o.strip)?)?;

@@ -51,7 +51,7 @@ fn described(s: &Symbol) -> elf::Symbol {
 }
 
 /// Whose is a symbol?  In foreign: another file gives it, or may give it in our place.  In nobodys: nobody does, it is weak, its address is 0.  The rest is ours, or the linker's own.
-pub struct Names { pub foreign: HashSet<usize>, pub nobodys: HashSet<usize>, exported: BTreeSet<u32> }  // exported: which of our functions other files can call
+pub struct Names { pub foreign: HashSet<usize>, pub nobodys: HashSet<usize>, exported: BTreeSet<u32>, pub others: Vec<(usize, u32)> }  // exported: which of our functions other files can call; others: names that --defsym has made for our functions
 /// Before --gc-sections: the symbols that this file gives to others, for which ld.lld is asked once more, and its entry.
 pub fn given(o: &Object, entry: &str, lld: impl Fn(&str, Vec<u8>, &str) -> Result<elf::File>) -> Result<Vec<usize>> {
     let mut sections = vec![Section::new(".data", PROGBITS, ALLOC | WRITE)]; sections[0].room(8, 8); let mine = |s: &Symbol| s.defined() && !s.local() && concerns(o, s);
@@ -77,7 +77,8 @@ pub fn names(o: &Object, get_addr: Option<usize>, lld: impl Fn(&str, Vec<u8>, &s
     let foreign: HashSet<usize> = f.relocs().iter().filter(|r| r.2 == ABS64).map(|r| asked[((r.1 - start) / 8) as usize]).collect(); let words = f.words(".ask");
     // (The addresses of what is ours lie in the words themselves: packed relocations.  0 is nobody's, or the beginning of the file.)
     let nobodys = asked.iter().enumerate().filter(|(i, s)| words[*i] == 0 && !foreign.contains(s) && o.symbols[**s].name != "__ehdr_start" && !o.symbols[**s].tls()).map(|(_, s)| *s).collect();
-    let exported = f.dynsym().iter().filter(|(_, value, here)| *here && *value >= FUNCTIONS).map(|(_, value, _)| (value - FUNCTIONS) as u32 + o.imported).collect(); Ok(Names { foreign, nobodys, exported })
+    let others = asked.iter().enumerate().filter(|(i, s)| words[*i] >= FUNCTIONS && !o.symbols[**s].defined() && !foreign.contains(s)).map(|(i, s)| (*s, (words[i] - FUNCTIONS) as u32 + o.imported)).collect();
+    let exported = f.dynsym().iter().filter(|(_, value, here)| *here && *value >= FUNCTIONS).map(|(_, value, _)| (value - FUNCTIONS) as u32 + o.imported).collect(); Ok(Names { foreign, nobodys, exported, others })
 }
 /// For each symbol that isn't defined here the first function or piece of data that uses it.
 fn users<'a>(o: &'a Object) -> HashMap<usize, &'a str> {
@@ -102,7 +103,7 @@ pub fn file_of(o: &Object, names: &Names, options: &crate::options::Options, get
         let at = if sections[i].kind == NOBITS { sections[i].room(s.bytes.len() as u64, s.align) } else { sections[i].put(s.bytes, s.align) }; (i, at) }).collect();
     // The functions that need a place in the table: those that others can call, and those whose address is taken.
     let of = |s: usize| match o.symbols[s].kind { Kind::Function(f) if o.symbols[s].defined() => Some(f), _ => None };
-    let mut table = exported.clone(); table.extend(o.symbols.iter().enumerate().filter(|(_, s)| s.name == entry).filter_map(|(i, _)| of(i)));
+    let mut table = exported.clone(); table.extend(names.others.iter().map(|x| x.1)); table.extend(o.symbols.iter().enumerate().filter(|(_, s)| s.name == entry).filter_map(|(i, _)| of(i)));
     table.extend(o.init.iter().filter_map(|s| of(*s))); table.extend(o.data.iter().filter(|e| e.2.ty == R::TableIndexI64).filter_map(|e| of(e.2.index as usize)));
     table.extend(o.code.iter().filter(|e| matches!(e.ty, R::TableIndexRelSleb64 | R::GlobalIndexLeb)).filter_map(|e| of(e.index as usize)));
     // Those that others can call have two: the entry of the one type first, then the function itself, for who knows its type.

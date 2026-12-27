@@ -111,6 +111,13 @@ fn needed_libraries() {
     b.ld(&["-o", "no", "main.o", "-Ld", "-lnone"]).bad(&["cannot find -lnone", "libnone.so", "libnone.a", " d"]); b.ld(&["-o", "no", "main.o", "-Bstatic", "-Ld", "-ltwo"]).bad(&["cannot find -ltwo", "libtwo.a"]);
 }
 
+/// Another name for something, given on the command line; and calls that go to a wrapper.
+#[test]
+fn other_names() {
+    let b = bench(); b.cc("one", "int one(void) { return 1; } int data = 40;"); prints(&b, "int second(void); extern int again; int value(void) { return second() + again; }");
+    b.program("main", &["main.o", "one.o", "--defsym=second=one", "--defsym", "again=data"]); assert_eq!(b.go(&["main"]).0, "41 ");
+    b.lib("libone.so", &["one.o", "--defsym=second=one", "--defsym=again=data"]); b.program("main", &["main.o", "libone.so"]); assert_eq!(b.go(&["main", "libone.so"]).0, "41 ");
+}
 #[test]
 fn wrapped_names() {
     let b = bench(); b.cc("one", "int one(void) { return 1; }").cc("wrap", "int __real_one(void); int __wrap_one(void) { return __real_one() + 10; }"); prints(&b, "int one(void); int value(void) { return one(); }");
