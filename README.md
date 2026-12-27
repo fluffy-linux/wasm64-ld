@@ -11,3 +11,7 @@ It runs LLVM's `wasm-ld`, `ld.lld`, `llvm-nm`, `llvm-readelf`, `llvm-objdump`, `
     cargo build --release --frozen      # vendor/ has the crates of Cargo.lock
 
 `LD_KEEP=DIR` keeps the files in between, in DIR.
+
+## License
+
+Apache License 2.0 with LLVM Exceptions (`LICENSE`), as LLVM's own linker is. The linker writes pieces of itself into every file it makes, and the exception lets those go anywhere without conditions. Copyright 2026 Toushun. The crates in `vendor/` keep their own licenses.

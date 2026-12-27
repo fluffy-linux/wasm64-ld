@@ -2,6 +2,7 @@
 name = "ld"
 version = "0.1.2"
 edition = "2021"
+license = "Apache-2.0 WITH LLVM-exception"
 [dependencies]
 wasmparser = "=0.248.0"
 wasm-encoder = { version = "=0.248.0", features = ["wasmparser"] }
