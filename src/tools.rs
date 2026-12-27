@@ -43,8 +43,8 @@ fn stripped(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
         } if to == "/dev/null" { continue }
         if !file::is(&bytes) { let s = status(llvm, &[others.clone(), vec![if names { "--strip-all" } else { "--strip-debug" }.into(), f.clone(), "-o".into(), to.clone()]].concat())?; if s != 0 { return Ok(s) } continue }
         let done = if names { let (elf, module, resume) = file::take_apart(&bytes)?; let resume = resume.map(nameless).transpose()?; file::put_together(elf, &nameless(&module)?, resume.as_deref()) } else { bytes };
-        // Written anew under its name, with its rights: it may be open, or have other names.
-        let rights = std::fs::metadata(f)?.permissions(); let new = format!("{to}.{}", std::process::id()); std::fs::write(&new, done)?; std::fs::set_permissions(&new, rights)?; std::fs::rename(&new, to)?;
+        // Written anew under its name, with its rights: it may be open, or have other names.  Through a link: the file that it names.
+        let to = std::fs::canonicalize(to).map_or(to.clone(), |p| p.display().to_string()); let rights = std::fs::metadata(f)?.permissions(); let new = format!("{to}.{}", std::process::id()); std::fs::write(&new, done)?; std::fs::set_permissions(&new, rights)?; std::fs::rename(&new, &to)?;
     }
     Ok(0)
 }

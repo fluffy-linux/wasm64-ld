@@ -43,6 +43,12 @@ fn strip() {
 /// No file at all, or only the name of a section that is called like one.
 #[test]
 fn no_file() { let b = bench(); some(&b); for (tool, args) in [("objcopy", &["-j", "libl.so"][..]), ("strip", &["-R", "libl.so"]), ("objcopy", &[]), ("nm", &["--no-such-option", "libl.so"])] { b.tool(tool, args).bad(&[]); } }
+/// Through a link the file that it names is stripped, and the link stays one: a library's names are links.
+#[test]
+fn strip_through_a_link() {
+    let b = bench(); some(&b); let original = b.read("libl.so"); b.write("d/libl.so.1.2", &original); std::os::unix::fs::symlink("libl.so.1.2", b.path("d/libl.so")).unwrap(); b.tool("strip", &["d/libl.so"]).good();
+    assert!(std::fs::symlink_metadata(b.path("d/libl.so")).unwrap().file_type().is_symlink()); assert!(b.read("d/libl.so.1.2").len() < original.len());
+}
 
 #[test]
 fn objcopy() {
