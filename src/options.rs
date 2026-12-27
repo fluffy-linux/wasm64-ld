@@ -45,7 +45,7 @@ const KNOWN: &[(To, &[&str])] = &[
     (Objects, &["start-lib", "end-lib", "trace", "t", "allow-multiple-definition", "print-map", "M", "verbose", "save-temps"]),
 ];
 const WITH_VALUE: &[(To, &[&str])] = &[
-    (Nothing, &["hash-style", "sort-section", "rpath-link", "plugin", "plugin-opt", "icf", "thread-count", "cref", "color-diagnostics", "build-id", "threads", "compress-debug-sections", "a"]),
+    (Nothing, &["hash-style", "sort-section", "rpath-link", "plugin", "plugin-opt", "icf", "thread-count", "cref", "color-diagnostics", "build-id", "threads", "compress-debug-sections", "a", "retain-symbols-file"]),
     (Names, &["soname", "h", "rpath", "version-script", "dynamic-list", "defsym", "export-dynamic-symbol", "export-dynamic-symbol-list", "unresolved-symbols", "filter", "auxiliary"]),
     (Objects, &["wrap", "trace-symbol", "y", "Map", "mllvm"]),
 ];
