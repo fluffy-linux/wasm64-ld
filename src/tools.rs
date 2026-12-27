@@ -14,6 +14,8 @@ pub fn run(tool: &str, args: Vec<String>) -> Result<u8> {
 
 /// The tool on a part of each file.  The part has the file's name, in a directory of our own: so the messages look right.
 fn half(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
+    // The names of a finished file are all for others: nm shows them without -D, too, and not "no symbols".
+    let args = if tool == "nm" && !args.iter().any(|a| a == "--dynamic" || a.starts_with('-') && !a.starts_with("--") && a.contains('D')) { [vec!["-D".to_string()], args].concat() } else { args };
     let dir = std::env::temp_dir().join(format!("{tool}.{}", std::process::id())); let code = tool == "objdump" && args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--disassemble" | "--disassemble-all"));
     let mut n = 0; let given: Result<Vec<String>> = args.iter().map(|a| { let p = Path::new(a); if a.starts_with('-') { return Ok(a.clone()) } let Ok(Some(half)) = file::elf_half(p) else { return Ok(a.clone()) };
         n += 1; let to = dir.join(n.to_string()); std::fs::create_dir_all(&to)?; let to = to.join(p.file_name().context("no name")?); std::fs::write(&to, if code { file::take_apart(&std::fs::read(p)?)?.1 } else { half })?; Ok(to.display().to_string()) }).collect();

@@ -11,6 +11,9 @@ fn nm() {
     let out = b.tool("nm", &["-D", "libl.so", "./libl.so"]).good(); assert!(out.contains("\nlibl.so:\n") && out.contains("\n./libl.so:\n"), "{out}"); assert!(b.tool("nm", &["l.o"]).good().contains(" T f")); assert!(b.tool("nm", &["-A", "-D", "libl.so"]).good().lines().all(|l| l.starts_with("libl.so: "))); b.tool("nm", &["-D", "nothing.so"]).bad(&["nothing.so"]);
     let d = b.tool("nm", &["-D", "libl.so", "nothing.so"]); assert!(d.status == Some(1) && d.err.contains("nothing.so") && d.out.contains("T f@@V1"), "{d:?}");
 }
+/// Such a file has no other names than those that -D shows: so nm shows them without it, too.
+#[test]
+fn nm_without_an_option() { let b = bench(); some(&b); let d = b.tool("nm", &["libl.so"]); assert_eq!((d.status, d.err.as_str()), (Some(0), "")); assert!(d.out.contains(" T f@@V1") && d.out.contains(" U other"), "{d:?}"); }
 
 #[test]
 fn readelf() {
