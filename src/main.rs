@@ -13,7 +13,7 @@
 //!
 //! With -r only step 1 is done.  The programs that this one runs lie in ../libexec beside it.  Environment: LD_KEEP: a directory for the files in between, which then stay.
 //! Under the names nm, readelf, objdump, strip and objcopy it is these tools for such files: tools.rs.
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use object::{Kind, Symbol};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -58,6 +58,7 @@ fn link(o: &options::Options, dir: &Path) -> Result<u8> {
     // (What finds thread-local data may lie in an archive, a static program's libc.a, and nobody names it before step 3.)
     let s = status("wasm-ld", &[["-m", "wasm64", "-r", "--strip-debug", "--export-if-defined=__tls_get_addr", "-o", &file("joined.o")].map(String::from).to_vec(), o.objects.clone()].concat())?; if s != 0 { return Ok(s) }
     let joined = std::fs::read(file("joined.o"))?; let mut object = object::read(&joined)?;
+    for n in &o.required { ensure!(object.symbols.iter().any(|s| s.name == n && s.defined()), "undefined symbol: {n}, which --require-defined asks for") }
     // --exclude-libs: what comes from these archives is not for other files.
     let mut inside = HashSet::new(); for x in o.objects.iter().filter(|x| o.exclude.iter().any(|n| n == "ALL" || Some(n.as_str()) == Path::new(x).file_name().and_then(|f| f.to_str()))) { inside.extend(object::archive_names(&std::fs::read(x).unwrap_or_default())?) }
     for s in object.symbols.iter_mut().filter(|s| s.defined() && inside.contains(s.name)) { s.flags |= SymbolFlags::VISIBILITY_HIDDEN }

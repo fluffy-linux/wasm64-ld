@@ -18,6 +18,7 @@ pub struct Options {
     pub interpreter: bool,          // the program names its dynamic linker
     pub gc: bool,                   // --gc-sections
     exports: Vec<String>,           // what is for other files, one by one: rustc says it so, as to wasm-ld
+    pub required: Vec<String>,      // --require-defined
     pub read: Vec<PathBuf>, pub depfile: Option<String>,    // what was read, for --dependency-file
     sysroot: String, dirs: Vec<String>, dynamic: bool, whole: bool, states: Vec<(bool, bool)>, libraries: usize,
     pub given: HashMap<String, Option<wasmparser::FuncType>>, wanted: BTreeSet<String>,     // by the shared libraries: what the first one that has the name gives, with the type if it is a function
@@ -118,7 +119,7 @@ impl Options {
             "export" => { let v = next()?; self.objects.push(format!("--export-if-defined={v}")); self.exports.push(v); return Ok(()) }
             "exclude-libs" => { self.exclude.extend(next()?.split([',', ':']).map(String::from)); return Ok(()) }
             // (wasm-ld takes no --undefined together with -r.  This does the same: it fetches the archive's member that defines the name.)
-            "u" | "undefined" | "require-defined" => { let v = next()?; self.objects.push(format!("--export-if-defined={v}")); return Ok(()) }
+            "u" | "undefined" | "require-defined" => { let v = next()?; if name == "require-defined" { self.required.push(v.clone()) } self.objects.push(format!("--export-if-defined={v}")); return Ok(()) }
             "dependency-file" => { self.depfile = Some(next()?); return Ok(()) } "R" => { let d = next()?; self.names.push(format!("-rpath={d}")); return Ok(()) }
             "sysroot" | "library-path" => { next()?; return Ok(()) } "library" => { let n = next()?; return self.library(&n, dir) }
             "m" => { let m = next()?; ensure!(m == "wasm64", "for another machine than wasm64"); return Ok(()) } "z" => { let z = next()?; return self.z(&z) }

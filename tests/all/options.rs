@@ -57,3 +57,7 @@ fn directories_in_the_next_word() {
     let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("f", "int f(void) { return 1; }"); std::fs::create_dir_all(b.path("root/lib")).unwrap(); b.lib("root/lib/libf.so", &["f.o"]); let root = b.path("root");
     for args in [&["-L", "root/lib"][..], &["--library-path", "root/lib"], &["--sysroot", root.to_str().unwrap(), "-L=/lib"]] { assert_eq!(b.link("m", &[&["m.o", "-lf"], args].concat()).elf.named(NEEDED).len(), 1, "{args:?}"); }
 }
+
+/// --require-defined is -u, and an error if nobody has the name.
+#[test]
+fn a_name_that_has_to_be_there() { let b = bench(); b.cc("m", "void _start(void) {} int f(void) { return 1; }"); b.program("m", &["m.o", "--require-defined=f", "-u", "nowhere"]); b.ld(&["-o", "x", "m.o", "--require-defined=nowhere"]).bad(&["nowhere"]); }
