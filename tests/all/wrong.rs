@@ -26,6 +26,13 @@ fn files_that_are_cut_off() {
     let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("l", "_Thread_local int t = 1; extern int e; int d = 5; int f(void) { return d + t + e; }"); b.lib("libl.so", &["l.o"]);
     for name in ["libl.so", "l.o"] { let whole = b.read(name); let cut = format!("cut.{name}"); for n in [1, 4, 7, 8, 9, 14, 23, 24, 25, 28, 64, 88, 100].into_iter().chain((1..20).map(|i| whole.len() * i / 20)).chain([whole.len() - 1]).filter(|n| *n < whole.len()) { b.write(&cut, &whole[..n]); b.ld(&["-o", "out", "m.o", &cut, "--unresolved-symbols=ignore-all"]).bad(&[&cut]); assert!(!b.is("out"), "{name} up to {n}"); } }
 }
+/// A shared library with a wrong byte somewhere: an error, or a link, but nothing else.  (src/elf.rs tries every byte.)
+#[test]
+fn damaged_libraries() {
+    let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("l", "_Thread_local int t = 1; int d = 5; int f(void) { return d + t; }"); b.lib("libl.so", &["l.o"]); let whole = b.read("libl.so"); let end = whole.windows(6).rposition(|w| w == b"resume").unwrap();
+    for (n, at) in (0..90).chain((90..end).step_by(41)).enumerate() { let mut wrong = whole.clone(); wrong[at] = [0xff, 0x80, 0][n % 3]; if wrong == whole { continue } b.write("wrong.so", &wrong); let done = b.ld(&["-O0", "-o", "out", "m.o", "wrong.so"]);
+        assert!(matches!(done.status, Some(0..=100)) && !done.err.contains("panicked"), "byte {at}: {done:?}"); if done.status == Some(0) { std::fs::remove_file(b.path("out")).unwrap() } else { assert!(done.err.contains("wrong.so") || done.err.contains("undefined symbol: f"), "byte {at}: {done:?}"); assert!(!b.is("out")); } }
+}
 
 /// The output's place: /dev/null is not taken away (configure and kbuild link there), an old file is replaced and not written into, and a failed link leaves none.
 #[test]

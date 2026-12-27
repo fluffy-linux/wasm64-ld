@@ -33,7 +33,7 @@ pub fn types(path: &Path) -> Result<Vec<wasmparser::FuncType>> {
     for part in wp::Parser::new(0).parse_all(&short) { match part { // (That it ends early is no error here.)
         Ok(wp::Payload::TypeSection(r)) => for t in r.into_iter_err_on_gc_types() { types.push(t?) }, Ok(wp::Payload::FunctionSection(r)) => for t in r { functions.push(t?) },
         Ok(wp::Payload::ImportSection(r)) => for i in r.into_imports() { if let wp::TypeRef::Func(t) = i?.ty { functions.push(t) } },
-        Ok(wp::Payload::ElementSection(r)) => for e in r { if let wp::ElementItems::Functions(l) = e?.items { for f in l { table.push(types[functions[f? as usize] as usize].clone()) } } }, Err(_) => break, _ => {} } }
+        Ok(wp::Payload::ElementSection(r)) => for e in r { if let wp::ElementItems::Functions(l) = e?.items { for f in l { table.push(functions.get(f? as usize).and_then(|t| types.get(*t as usize)).context("a function without a type")?.clone()) } } }, Err(_) => break, _ => {} } }
     Ok(table)
 }
 /// The three parts of a file: the ELF file, the module, the second module.

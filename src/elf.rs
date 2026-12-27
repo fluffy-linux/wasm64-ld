@@ -76,19 +76,42 @@ pub fn object(sections: &[Section], symbols: &[Symbol]) -> Vec<u8> {
 }
 fn head(out: &mut Vec<u8>, h: &[u64; 10]) { for (i, v) in h.iter().enumerate() { if matches!(i, 0 | 1 | 6 | 7) { out.extend((*v as u32).to_le_bytes()) } else { out.extend(v.to_le_bytes()) } } }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Something with the sections that `File` reads, made by `object`: a name, a needed library, a relocation.
+    fn library() -> Vec<u8> {
+        let mut dynstr = Section::new(".dynstr", PROGBITS, ALLOC); dynstr.put(b"\0one\0libtwo.so\0", 1); let mut dynsym = Section::new(".dynsym", PROGBITS, ALLOC); dynsym.put(&[0; 24], 8); dynsym.put(&[&1u32.to_le_bytes()[..], &[0x12, 0], &5u16.to_le_bytes(), &(FUNCTIONS + 2).to_le_bytes(), &1u64.to_le_bytes()].concat(), 8);
+        let mut dynamic = Section::new(".dynamic", PROGBITS, ALLOC | WRITE); dynamic.put(&[1u64, 5, 0, 0].map(u64::to_le_bytes).concat(), 8); let mut rela = Section::new(".rela.dyn", PROGBITS, ALLOC); rela.put(&[8u64, 1 << 32 | ABS64 as u64, 7].map(u64::to_le_bytes).concat(), 8); object(&[dynstr, dynsym, dynamic, rela], &[])
+    }
+    #[test]
+    fn what_is_read() {
+        let f = File::read(library()).unwrap(); assert_eq!(f.dynsym(), [("one".to_string(), FUNCTIONS + 2, true)]); let r = f.relocs()[0]; assert_eq!((r.1, r.2, r.3, r.4), (8, ABS64, 1, 7)); assert_eq!(f.words(".dynamic"), [1, 5, 0, 0]); assert!(f.section(".nothing").is_none() && f.words(".nothing").is_empty());
+        let f = File::read(File::read(library()).unwrap().named("a name")).unwrap(); let (d, strings) = (f.words(".dynamic"), f.section(".dynstr").unwrap().1); assert_eq!((d[0], f.string(strings + d[1]).as_str(), &d[2..]), (SONAME, "a name", &[1, 5, 0, 0][..])); let again = File::read(f.bytes).unwrap(); let bytes = again.bytes.clone(); assert_eq!(again.named("another"), bytes);
+        let f = File::read(File::read(library()).unwrap().finish().unwrap()).unwrap(); assert_eq!(f.dynsym().len(), 1); assert!(f.section(".symtab").is_none() && f.section(".note.GNU-stack").is_none());
+    }
+    /// A damaged file: an error, or something else than before, but no panic.
+    #[test]
+    fn a_wrong_byte() {
+        let right = library(); for at in 0..right.len() { for byte in [0, 1, 0x7f, 0x80, 0xff] { let mut wrong = right.clone(); wrong[at] = byte; if let Ok(f) = File::read(wrong) { f.dynsym(); f.relocs(); f.words(".dynamic"); f.named("name"); } } if let Ok(f) = File::read(right[..at].to_vec()) { f.dynsym(); f.named("name"); } }
+        assert!(File::read(vec![]).is_err() && File::read(b"\x7fELF\x01\x01".repeat(20)).is_err());
+    }
+}
+
 /// A file that ld.lld has made.
 pub struct File { pub bytes: Vec<u8>, sections: HashMap<String, [u64; 10]> }
 impl File {
     pub fn read(bytes: Vec<u8>) -> Result<File> {
         ensure!(bytes.len() > 64 && bytes.starts_with(b"\x7fELF\x02\x01"), "not an ELF file of 64 bits"); let mut f = File { bytes, sections: HashMap::new() };
-        let (at, count, names) = (f.u64(40), f.u16(60) as u64, f.u16(62) as u64);
+        // (Every section lies within the file: whoever reads a word or an entry of one relies on it.)
+        let (at, count, names) = (f.u64(40), f.u16(60) as u64, f.u16(62) as u64); let size = f.bytes.len() as u64; let within = |at: u64, n: u64| at.checked_add(n).is_some_and(|end| end <= size); ensure!(within(at, count * 64) && names < count, "the headers of its sections are not where it says");
         let read = |i: u64| { let o = at + i * 64; [f.u32(o) as u64, f.u32(o + 4) as u64, f.u64(o + 8), f.u64(o + 16), f.u64(o + 24), f.u64(o + 32), f.u32(o + 40) as u64, f.u32(o + 44) as u64, f.u64(o + 48), f.u64(o + 56)] };
-        let strings = read(names)[4]; f.sections = (1..count).map(|i| { let h = read(i); (f.string(strings + h[0]), h) }).collect(); Ok(f)
+        ensure!((1..count).map(read).all(|h| h[1] == NOBITS as u64 || within(h[4], h[5])), "a section lies outside of it"); let strings = read(names)[4]; f.sections = (1..count).map(|i| { let h = read(i); (f.string(strings + h[0]), h) }).collect(); Ok(f)
     }
     pub fn u16(&self, at: u64) -> u16 { u16::from_le_bytes(self.bytes[at as usize..at as usize + 2].try_into().unwrap()) }
     pub fn u32(&self, at: u64) -> u32 { u32::from_le_bytes(self.bytes[at as usize..at as usize + 4].try_into().unwrap()) }
     pub fn u64(&self, at: u64) -> u64 { u64::from_le_bytes(self.bytes[at as usize..at as usize + 8].try_into().unwrap()) }
-    pub fn string(&self, at: u64) -> String { self.bytes[at as usize..].iter().take_while(|b| **b != 0).map(|b| *b as char).collect() }
+    pub fn string(&self, at: u64) -> String { self.bytes.get(at as usize..).unwrap_or_default().iter().take_while(|b| **b != 0).map(|b| *b as char).collect() }
     /// A section's address, its place in the file and its size.
     pub fn section(&self, name: &str) -> Option<(u64, u64, u64)> { self.sections.get(name).map(|h| (h[3], h[4], h[5])) }
     /// The 64-bit words of a section.
@@ -104,7 +127,7 @@ impl File {
     }
     /// The file with the soname NAME, if it has none: for ld.lld, which looks only at the headers of the sections.  So longer copies of two of them stand at the end.
     pub fn named(mut self, name: &str) -> Vec<u8> {
-        let mut dynamic = self.words(".dynamic"); let Some((_, at, size)) = self.section(".dynstr") else { return self.bytes }; if dynamic.chunks(2).any(|d| d[0] == SONAME) { return self.bytes }
+        let mut dynamic = self.words(".dynamic"); let (Some((_, at, size)), Some(_)) = (self.section(".dynstr"), self.section(".dynamic")) else { return self.bytes }; if dynamic.chunks(2).any(|d| d[0] == SONAME) { return self.bytes }
         dynamic.splice(..0, [SONAME, size]); let strings = [&self.bytes[at as usize..(at + size) as usize], name.as_bytes(), b"\0"].concat();
         for (section, bytes) in [(".dynstr", strings), (".dynamic", dynamic.iter().flat_map(|w| w.to_le_bytes()).collect())] {
             let (heads, h) = (self.u64(40), self.sections[section]); let o = (1..self.u16(60) as u64).map(|i| heads + i * 64).find(|&o| self.u32(o + 4) as u64 == h[1] && self.u64(o + 24) == h[4]).unwrap() as usize;
