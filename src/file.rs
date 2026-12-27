@@ -43,3 +43,9 @@ pub fn put_together(elf: &[u8], module: &[u8], resume: Option<&[u8]>) -> Vec<u8>
     assert_eq!(out.len(), ELF_AT); out.extend(elf); out.extend(&module[8..]);
     if let Some(r) = resume { use wasm_encoder::Section; wasm_encoder::CustomSection { name: "resume".into(), data: r.into() }.append_to(&mut out) } out
 }
+/// Writes a finished file: in place of an old one and not into it, whole or not at all, with the rights that the user's mask leaves.  What is no ordinary file, /dev/null, is written to where it is.
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write; use std::os::unix::fs::OpenOptionsExt; let name = path.display(); if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) { return std::fs::write(path, bytes).with_context(|| name.to_string()) }
+    let new = format!("{name}.{}", std::process::id()); let done = std::fs::File::options().write(true).create(true).truncate(true).mode(0o777).open(&new).and_then(|mut f| f.write_all(bytes)).and_then(|()| std::fs::rename(&new, path));
+    if done.is_err() { let _ = std::fs::remove_file(&new); } done.with_context(|| name.to_string())
+}

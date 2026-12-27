@@ -21,6 +21,14 @@ fn wrong_files() {
     b.ld(&["-o", "out", "m.o", "text.o"]).bad(&["text.o"]); b.ld(&["-o", "out", "m.o", "empty.o"]).bad(&["empty.o"]); b.ld(&["-o", "out", "m.o", "elf.o"]).bad(&["elf.o", "another machine"]); b.write("list", "SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "script"]); b.write("list", "INPUT(l.o) SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "SECTIONS"]); b.write("list", "\u{ff}\u{0}GROUP"); b.write("bytes", b"\xff\xfe\0GROUP"); b.ld(&["-o", "out", "m.o", "bytes"]).bad(&["bytes"]);
 }
 
+/// The output's place: /dev/null is not taken away (configure and kbuild link there), an old file is replaced and not written into, and a failed link leaves none.
+#[test]
+fn where_the_output_goes() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt}; let b = bench(); b.cc("m", "void _start(void) {}"); b.ld(&["-o", "/dev/null", "m.o"]).good(); assert!(std::path::Path::new("/dev/null").exists());
+    b.write("out", "old"); std::fs::hard_link(b.path("out"), b.path("also")).unwrap(); b.link("out", &["m.o"]); assert_eq!(b.read("also"), b"old"); let mask = b.run("sh", &["-c", "umask 077; exec \"$0\" -o mine m.o", LD]); mask.good(); assert_eq!(std::fs::metadata(b.path("mine")).unwrap().permissions().mode() & 0o777, 0o700, "as the umask says"); assert_eq!(std::fs::metadata(b.path("out")).unwrap().mode() & 0o111, 0o111);
+    b.ld(&["m.o"]).good(); assert!(b.is("a.out")); let left: Vec<String> = std::fs::read_dir(&b.dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.starts_with("out") || n.starts_with("mine")).collect(); assert_eq!(left.len(), 2, "{left:?}");
+}
+
 /// The directory for the files in between is the linker's own: one that somebody else has made under the same name stays as it is.  And without room for it there is a message.
 #[test]
 fn files_in_between() {

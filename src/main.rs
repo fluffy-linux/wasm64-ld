@@ -91,7 +91,6 @@ fn link(o: &options::Options, dir: &Path) -> Result<u8> {
     let s = status("wasm-opt", &opt.into_iter().map(String::from).chain([file("code64.wasm"), "-o".into(), file("code.wasm")]).collect::<Vec<_>>())?; if s != 0 { return Ok(s) }
     let (module, resume) = park::prepare(&std::fs::read(file("code.wasm"))?)?;
 
-    let _ = std::fs::remove_file(&o.out); std::fs::write(&o.out, file::put_together(&half, &module, Some(&resume))).with_context(|| o.out.clone())?;
-    use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&o.out, std::fs::Permissions::from_mode(0o755))?;
+    file::write(Path::new(&o.out), &file::put_together(&half, &module, Some(&resume)))?;
     if let Some(d) = &o.depfile { let list: Vec<String> = o.read.iter().map(|p| p.display().to_string().replace(' ', "\\ ")).collect(); std::fs::write(d, format!("{}: \\\n  {}\n\n{}:\n", o.out, list.join(" \\\n  "), list.join(":\n\n")))? } Ok(0)
 }
