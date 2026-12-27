@@ -230,7 +230,7 @@ impl Writer<'_> {
             Kind::Data { .. } if symbol.tls() => { self.tls_base(out, false); out.instruction(&I::I64Const(self.p.address[&s] as i64)); out.instruction(&I::I64Add); return Ok(()) }
             // (Data that no object has is the linker's: the ends of a section, for example.)
             Kind::Data { .. } | Kind::ForeignData => (self.memory(), self.p.address[&s]), Kind::Function(f) if f >= self.o.imported => (I::GlobalGet(TABLE), self.place(s)?),
-            Kind::Function(_) => { out.instruction(&I::I64Const(0)); return Ok(()) } _ => bail!("{} has no address", symbol.name) };
+            _ => bail!("{} has no address", symbol.name) };
         out.instruction(&base); out.instruction(&I::I64Const(at as i64)); out.instruction(&I::I64Add); Ok(())
     }
     /// A place in some file's thread-local data, as ELF's "general dynamic" does it: __tls_get_addr (the two words).

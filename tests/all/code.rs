@@ -197,6 +197,12 @@ fn globals_and_tables() {
     b.cc("i.s", &head("f", ".tabletype other, funcref\n.functype g () -> (i64)", "i32.const 0\ncall_indirect other, () -> (i64)")); b.ld(&["-shared", "-o", "i.so", "i.o"]).bad(&["in f"]);
 }
 
+/// The kernel's function has no address: it is no place in the table.
+#[test]
+fn the_address_of_a_system_call() {
+    let b = bench(); b.cc("code", &format!("{C} void *f(void) {{ return linux_syscall; }}")).cc("data", &format!("{C} void *p = linux_syscall;")); for o in ["code.o", "data.o"] { b.ld(&["-shared", "-o", "no.so", o]).bad(&["address", "linux_syscall"]); }
+}
+
 /// Without -O2 of wasm-opt it does the same; and -s takes the functions' names away.
 #[test]
 fn less_work_and_fewer_names() {
