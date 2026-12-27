@@ -24,6 +24,8 @@ pub const JUMP_SLOT: u32 = 1026;
 pub const DTPMOD64: u32 = 1028;
 pub const DTPREL64: u32 = 1029;
 pub const TPREL64: u32 = 1030;
+/// An entry of .dynamic: the name that others need the file by.
+const SONAME: u64 = 14;
 
 #[derive(Default)]
 pub struct Section { pub name: String, pub kind: u32, pub flags: u64, pub align: u64, pub size: u64, pub bytes: Vec<u8>, pub relocs: Vec<Reloc> }
@@ -99,6 +101,17 @@ impl File {
     pub fn dynsym(&self) -> Vec<(String, u64, bool)> {
         let Some((_, strings, _)) = self.section(".dynstr") else { return vec![] };
         self.section(".dynsym").map_or(vec![], |(_, at, size)| (1..size / 24).map(|i| at + i * 24).map(|o| (self.string(strings + self.u32(o) as u64), self.u64(o + 8), self.u16(o + 6) != 0)).collect())
+    }
+    /// The file with the soname NAME, if it has none: for ld.lld, which looks only at the headers of the sections.  So longer copies of two of them stand at the end.
+    pub fn named(mut self, name: &str) -> Vec<u8> {
+        let mut dynamic = self.words(".dynamic"); let Some((_, at, size)) = self.section(".dynstr") else { return self.bytes }; if dynamic.chunks(2).any(|d| d[0] == SONAME) { return self.bytes }
+        dynamic.splice(..0, [SONAME, size]); let strings = [&self.bytes[at as usize..(at + size) as usize], name.as_bytes(), b"\0"].concat();
+        for (section, bytes) in [(".dynstr", strings), (".dynamic", dynamic.iter().flat_map(|w| w.to_le_bytes()).collect())] {
+            let (heads, h) = (self.u64(40), self.sections[section]); let o = (1..self.u16(60) as u64).map(|i| heads + i * 64).find(|&o| self.u32(o + 4) as u64 == h[1] && self.u64(o + 24) == h[4]).unwrap() as usize;
+            self.bytes.resize(self.bytes.len().next_multiple_of(8), 0); let place = [self.bytes.len() as u64, bytes.len() as u64]; self.bytes.extend(bytes);
+            for (i, v) in place.iter().enumerate() { self.bytes[o + 24 + i * 8..o + 32 + i * 8].copy_from_slice(&v.to_le_bytes()) }
+        }
+        self.bytes
     }
     /// The file without what only the linker needed: what is loaded, and the headers of its sections, for the linker's next user and for readelf.
     pub fn finish(mut self) -> Result<Vec<u8>> {
