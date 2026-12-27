@@ -40,16 +40,24 @@ pub fn helper(name: &str) -> Result<PathBuf> { Ok(std::env::current_exe()?.paren
 /// Runs it, and gives its exit status.  It has said itself what is wrong.
 pub fn status(program: &str, args: &[String]) -> Result<u8> { let p = helper(program)?; Ok(Command::new(&p).args(args).status().with_context(|| p.display().to_string())?.code().unwrap_or(128) as u8) }
 
+/// A new directory for the files in between, which goes with this value.  Never one that is there already: that would be somebody else's.
+pub struct Between(pub PathBuf);
+impl Between {
+    pub fn new(name: &str) -> Result<Between> {
+        let mut n = 0; loop { let dir = std::env::temp_dir().join(format!("{name}.{}.{n}", std::process::id())); match std::fs::create_dir(&dir) { Ok(()) => return Ok(Between(dir)), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1, Err(e) => return Err(e).with_context(|| dir.display().to_string()) } }
+    }
+}
+impl Drop for Between { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
 fn ld(args: Vec<String>) -> Result<u8> {
     // Who are you, and what can you do?  Whoever asks that wants no link, even if clang's driver has added files that aren't there.  libtool and meson look for "GNU" and for "supported
     // targets: elf" in the answer, which is ld.lld's.
     if let Some(a) = args.iter().find(|a| matches!(a.as_str(), "--version" | "--help" | "-help" | "-version")) { return status("ld.lld", std::slice::from_ref(a)) }
-    let keep = std::env::var_os("LD_KEEP"); let dir = keep.as_ref().map_or_else(|| std::env::temp_dir().join(format!("ld.{}", std::process::id())), PathBuf::from); std::fs::create_dir_all(&dir)?;
-    let done = options::parse(args, &dir).and_then(|o| {
+    let keep = std::env::var_os("LD_KEEP").map(PathBuf::from); if let Some(k) = &keep { std::fs::create_dir_all(k).with_context(|| k.display().to_string())? } let own = if keep.is_none() { Some(Between::new("ld")?) } else { None }; let dir = keep.or(own.as_ref().map(|d| d.0.clone())).unwrap();
+    options::parse(args, &dir).and_then(|o| {
         if o.version { let s = status("ld.lld", &["--version".into()])?; if o.objects.is_empty() { return Ok(s) } }
         if o.relocatable { return status("wasm-ld", &[vec!["-m".into(), "wasm64".into(), "-r".into(), "-o".into(), o.out.clone()], o.objects.clone()].concat()) }
-        link(&o, &dir) });
-    if keep.is_none() { std::fs::remove_dir_all(&dir)? } done
+        link(&o, &dir) })
 }
 
 /// The final link.  The result is an exit status: not 0 if a program that we ran has complained.

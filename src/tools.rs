@@ -1,7 +1,7 @@
 //! nm, readelf, objdump, strip and objcopy for finished files.  LLVM's tools know WebAssembly's objects and ELF's files, but not a file that is both.  For such a file nm, readelf and objdump
 //! get its ELF half, which has the names, versions and relocations; for its code objdump -d gets the module.  strip takes the functions' names away: nothing else is there that a program
 //! doesn't need.  All other files are left to LLVM's tools.
-use crate::{file, status};
+use crate::{file, status, Between};
 use anyhow::{bail, ensure, Context, Result};
 use std::path::Path;
 use wasm_encoder::Section;
@@ -16,10 +16,10 @@ pub fn run(tool: &str, args: Vec<String>) -> Result<u8> {
 fn half(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
     // The names of a finished file are all for others: nm shows them without -D, too, and not "no symbols".
     let args = if tool == "nm" && !args.iter().any(|a| a == "--dynamic" || a.starts_with('-') && !a.starts_with("--") && a.contains('D')) { [vec!["-D".to_string()], args].concat() } else { args };
-    let dir = std::env::temp_dir().join(format!("{tool}.{}", std::process::id())); let code = tool == "objdump" && args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--disassemble" | "--disassemble-all"));
+    let between = Between::new(tool)?; let dir = &between.0; let code = tool == "objdump" && args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--disassemble" | "--disassemble-all"));
     let mut n = 0; let given: Result<Vec<String>> = args.iter().map(|a| { let p = Path::new(a); if a.starts_with('-') { return Ok(a.clone()) } let Ok(Some(half)) = file::elf_half(p) else { return Ok(a.clone()) };
         n += 1; let to = dir.join(n.to_string()); std::fs::create_dir_all(&to)?; let to = to.join(p.file_name().context("no name")?); std::fs::write(&to, if code { file::take_apart(&std::fs::read(p)?)?.1 } else { half })?; Ok(to.display().to_string()) }).collect();
-    let given = given?; let p = crate::helper(llvm)?; let out = std::process::Command::new(&p).args(&given).output().with_context(|| p.display().to_string())?; let _ = std::fs::remove_dir_all(&dir);
+    let given = given?; let p = crate::helper(llvm)?; let out = std::process::Command::new(&p).args(&given).output().with_context(|| p.display().to_string())?;
     let back = |bytes: Vec<u8>| { let mut s = String::from_utf8_lossy(&bytes).into_owned(); for (a, g) in args.iter().zip(&given) { if a != g { s = s.replace(g.as_str(), a) } } s };
     print!("{}", back(out.stdout)); eprint!("{}", back(out.stderr)); Ok(out.status.code().unwrap_or(1) as u8)
 }
@@ -38,8 +38,8 @@ fn stripped(tool: &str, llvm: &str, args: Vec<String>) -> Result<u8> {
     for f in &files {
         let bytes = std::fs::read(f).with_context(|| f.clone())?; let to = out.as_ref().unwrap_or(f);
         if !dumps.is_empty() && file::is(&bytes) {
-            let half = std::env::temp_dir().join(format!("objcopy.{}", std::process::id())); std::fs::write(&half, file::take_apart(&bytes)?.0)?;
-            let s = status(llvm, &[dumps.iter().map(|d| format!("--dump-section={d}")).collect(), vec![half.display().to_string(), "/dev/null".into()]].concat())?; std::fs::remove_file(&half)?; if s != 0 { return Ok(s) }
+            let between = Between::new(tool)?; let half = between.0.join("half"); std::fs::write(&half, file::take_apart(&bytes)?.0)?;
+            let s = status(llvm, &[dumps.iter().map(|d| format!("--dump-section={d}")).collect(), vec![half.display().to_string(), "/dev/null".into()]].concat())?; if s != 0 { return Ok(s) }
         } if to == "/dev/null" { continue }
         if !file::is(&bytes) { let s = status(llvm, &[others.clone(), vec![if names { "--strip-all" } else { "--strip-debug" }.into(), f.clone(), "-o".into(), to.clone()]].concat())?; if s != 0 { return Ok(s) } continue }
         let done = if names { let (elf, module, resume) = file::take_apart(&bytes)?; let resume = resume.map(nameless).transpose()?; file::put_together(elf, &nameless(&module)?, resume.as_deref()) } else { bytes };

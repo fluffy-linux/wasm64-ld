@@ -20,3 +20,11 @@ fn wrong_files() {
     let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("l", "_Thread_local int t = 1; extern int e; int d = 5; int f(void) { return d + t + e; }"); b.lib("libl.so", &["l.o", "--unresolved-symbols=ignore-all"]); b.write("text.o", "What is this?\n").write("empty.o", "").write("elf.o", b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0").write("elf.so", b"\x7fELF\x02\x01\x01");
     b.ld(&["-o", "out", "m.o", "text.o"]).bad(&["text.o"]); b.ld(&["-o", "out", "m.o", "empty.o"]).bad(&["empty.o"]); b.ld(&["-o", "out", "m.o", "elf.o"]).bad(&["elf.o", "another machine"]); b.write("list", "SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "script"]); b.write("list", "INPUT(l.o) SECTIONS { }"); b.ld(&["-o", "out", "m.o", "list"]).bad(&["list", "SECTIONS"]); b.write("list", "\u{ff}\u{0}GROUP"); b.write("bytes", b"\xff\xfe\0GROUP"); b.ld(&["-o", "out", "m.o", "bytes"]).bad(&["bytes"]);
 }
+
+/// The directory for the files in between is the linker's own: one that somebody else has made under the same name stays as it is.  And without room for it there is a message.
+#[test]
+fn files_in_between() {
+    let b = bench(); b.cc("m", "void _start(void) {}"); std::fs::create_dir(b.path("tmp")).unwrap(); b.run_with(LD, &["-o", "out", "m.o"], &[("TMPDIR", "tmp")]).good(); assert_eq!(std::fs::read_dir(b.path("tmp")).unwrap().count(), 0, "nothing stays behind"); b.run_with(LD, &["-o", "out", "m.o", "nothing.o"], &[("TMPDIR", "tmp")]).bad(&[]); assert_eq!(std::fs::read_dir(b.path("tmp")).unwrap().count(), 0);
+    b.run_with("sh", &["-c", "mkdir tmp/ld.$$.0 && echo mine > tmp/ld.$$.0/names.o && exec \"$0\" -o out m.o", LD], &[("TMPDIR", "tmp")]).good(); let left: Vec<std::path::PathBuf> = std::fs::read_dir(b.path("tmp")).unwrap().map(|e| e.unwrap().path()).collect(); assert_eq!(left.len(), 1); assert_eq!(std::fs::read(left[0].join("names.o")).unwrap(), b"mine\n");
+    b.write("file", ""); b.run_with(LD, &["-o", "out2", "m.o"], &[("TMPDIR", "file")]).bad(&["file"]);
+}
