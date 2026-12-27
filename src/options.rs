@@ -77,7 +77,8 @@ pub fn parse(args: Vec<String>, dir: &Path) -> Result<Options> {
     let mut args: VecDeque<String> = expand(args, 0)?.into(); let mut o = Options { out: "a.out".into(), entry: "_start".into(), optimize: true, dynamic: true, ..Options::default() };
     // -L and --sysroot count for every -l, also for those before them.
     let mut i = args.iter().peekable(); while let Some(a) = i.next() {
-        if let Some(s) = a.strip_prefix("--sysroot=") { o.sysroot = s.trim_end_matches('/').into() } else if let Some(d) = a.strip_prefix("--library-path=") { o.dirs.push(d.into()) }
+        let mut value = |long: &str| if a == long { i.peek().map(|v| v.to_string()) } else { Some(a.strip_prefix(long)?.strip_prefix('=')?.to_string()) };
+        if let Some(s) = value("--sysroot") { o.sysroot = s.trim_end_matches('/').into() } else if let Some(d) = value("--library-path") { o.dirs.push(d) }
         else if let Some(d) = a.strip_prefix("-L") { o.dirs.push(if d.is_empty() { i.peek().context("-L without a directory")?.to_string() } else { d.into() }) } }
     for d in &mut o.dirs { if let Some(rest) = d.strip_prefix('=').or(d.strip_prefix("$SYSROOT")) { *d = format!("{}{rest}", o.sysroot) } }
     while let Some(a) = args.pop_front() { o.option(&a, &mut args, dir).with_context(|| a.clone())? }

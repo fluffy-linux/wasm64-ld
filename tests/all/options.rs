@@ -50,3 +50,10 @@ fn short_names() {
     let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("f", "int f(void) { return 1; }"); assert_eq!(b.link("libf.so", &["-shared", "-h", "x", "f.o"]).elf.named(SONAME), ["x"]);
     for (o, says) in [(&["-y", "f"][..], "definition of f"), (&["-t"], "f.o"), (&["-M"], "f.o")] { let d = b.ld(&[&["-o", "m", "m.o", "f.o"], o].concat()); assert!(d.status == Some(0) && d.out.contains(says), "{o:?} {d:?}"); }
 }
+
+/// Where to look, said in two words.
+#[test]
+fn directories_in_the_next_word() {
+    let b = bench(); b.cc("m", "int f(void); void _start(void) { f(); }").cc("f", "int f(void) { return 1; }"); std::fs::create_dir_all(b.path("root/lib")).unwrap(); b.lib("root/lib/libf.so", &["f.o"]); let root = b.path("root");
+    for args in [&["-L", "root/lib"][..], &["--library-path", "root/lib"], &["--sysroot", root.to_str().unwrap(), "-L=/lib"]] { assert_eq!(b.link("m", &[&["m.o", "-lf"], args].concat()).elf.named(NEEDED).len(), 1, "{args:?}"); }
+}
