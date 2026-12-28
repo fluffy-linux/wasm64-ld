@@ -457,6 +457,19 @@ fn park(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
                 op @ (Op::CallRef { .. } | Op::ReturnCallRef { .. }) => {
                     bail!("{op:?} is not supported")
                 }
+                // When a process ends, the next one that begins with the same files gets its
+                // instances, with the function table, if the files are the system's own.  So such
+                // a file has to leave the table as it was.  And memory comes from the kernel, by
+                // mmap: what a program takes itself, the kernel doesn't know, nor clear for the
+                // next one.
+                op @ (Op::TableSet { .. }
+                | Op::TableGrow { .. }
+                | Op::TableFill { .. }
+                | Op::TableCopy { .. }
+                | Op::TableInit { .. }
+                | Op::MemoryGrow { .. }) => {
+                    bail!("{op:?}: only the kernel may change the table or the memory's size")
+                }
                 _ => {}
             }
         }
@@ -861,6 +874,60 @@ mod tests {
         .contains("CallRef"));
         let once = tick::looks(&complete(&module(&[plain], |_, _| {})).unwrap()).unwrap();
         assert!(format!("{:#}", tick::looks(&once).unwrap_err()).contains("polls already"));
+    }
+    /// What a process leaves serves the next one with the same files: no function may write to the
+    /// table, nor make the memory larger, not even one that is never called or makes no call.
+    #[test]
+    fn what_would_reach_the_next_process() {
+        let null = I::RefNull(we::HeapType::FUNC);
+        let (place, n) = (I::I32Const(0), I::I32Const(1));
+        for (code, name) in [
+            (
+                vec![place.clone(), null.clone(), I::TableSet(0)],
+                "TableSet",
+            ),
+            (
+                vec![null.clone(), n.clone(), I::TableGrow(0), I::Drop],
+                "TableGrow",
+            ),
+            (
+                vec![place.clone(), null.clone(), n.clone(), I::TableFill(0)],
+                "TableFill",
+            ),
+            (
+                vec![
+                    place.clone(),
+                    place.clone(),
+                    n.clone(),
+                    I::TableCopy {
+                        src_table: 0,
+                        dst_table: 0,
+                    },
+                ],
+                "TableCopy",
+            ),
+            (
+                vec![
+                    place.clone(),
+                    place.clone(),
+                    n.clone(),
+                    I::TableInit {
+                        elem_index: 0,
+                        table: 0,
+                    },
+                ],
+                "TableInit",
+            ),
+            (vec![n.clone(), I::MemoryGrow(0), I::Drop], "MemoryGrow"),
+        ] {
+            let mut f = code;
+            f.push(I::LocalGet(0));
+            let e = format!(
+                "{:#}",
+                prepare(&module(&[&[I::LocalGet(0)], &f], |_, _| {})).unwrap_err()
+            );
+            assert!(e.contains(name) && e.contains("only the kernel may"), "{e}");
+        }
     }
     /// The verifier sees what the rewriting must not do: a word of the original that is lost or
     /// another, and a call after which nobody looks whether the program leaves.

@@ -227,3 +227,19 @@ fn files_in_between() {
     b.run_with(LD, &["-o", "out2", "m.o"], &[("TMPDIR", "file")])
         .bad(&["file"]);
 }
+
+/// The next process with the same files may get this one's memory, whose size is the kernel's to
+/// change.  (Nor may a program write to the function table; clang has no way to say that for this
+/// machine: see the tests of src/park.)
+#[test]
+fn memory_that_the_kernel_would_not_know() {
+    let b = bench();
+    b.cc(
+        "m",
+        "unsigned long had;
+void _start(void) { had = __builtin_wasm_memory_grow(0, 1); }",
+    );
+    b.ld(&["m.o", "-o", "out"])
+        .bad(&["MemoryGrow", "only the kernel may"]);
+    assert!(!b.is("out"));
+}
