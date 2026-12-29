@@ -296,14 +296,28 @@ fn link(o: &options::Options, dir: &Path) -> Result<u8> {
         file("code64.wasm"),
         code::module(&object, &places, !o.strip)?,
     )?;
+    // (Without garbage-collected types, which would add passes for them, and C has none.)
     let mut opt = vec![
         "--all-features",
+        "--disable-gc",
+        "--disable-strings",
         "--disable-compact-imports",
         "--memory64-lowering",
         "--table64-lowering",
     ];
+    // -O2 optimizes each function, and again each that then loses an argument or gets another one
+    // inlined.  LLVM has optimized them all before, so the inlining can come first, and once is
+    // enough: half the time, for files that are 0.7 % larger.
     if o.optimize {
-        opt.push("-O2")
+        opt.extend([
+            "--duplicate-function-elimination",
+            "--remove-unused-module-elements",
+            "--dae",
+            "--inlining",
+            "-O2",
+            "--skip-pass=dae-optimizing",
+            "--skip-pass=inlining-optimizing",
+        ])
     }
     if !o.strip {
         opt.push("-g")
